@@ -154,11 +154,29 @@ export function unzipStore(buf) {
 }
 
 // ── paketleme ──────────────────────────────────────────────────
+/** Paketlenecek içerik: session.json'daki lisans anahtarı pakete girmez (paket kuruma/denetçiye gider). */
+function bundleData(dir, f) {
+  const data = fs.readFileSync(path.join(dir, f));
+  if (f !== 'session.json') return data;
+  try {
+    const s = JSON.parse(data.toString('utf8'));
+    if (s?.license && typeof s.license === 'object' && 'token' in s.license) {
+      const { token: _omit, ...rest } = s.license;
+      s.license = { ...rest, token_redacted: true };
+      return Buffer.from(JSON.stringify(s, null, 2) + '\n', 'utf8');
+    }
+  } catch {
+    /* JSON değilse olduğu gibi */
+  }
+  return data;
+}
+
 export function buildBundle({ dir, session, outFile, keyFile, extraFiles = [] }) {
-  const files = fs.readdirSync(dir).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
+  // lstat: sembolik bağlantı izlenmez (oturum dizini dışındaki bir dosya pakete girmesin)
+  const files = fs.readdirSync(dir).filter((f) => fs.lstatSync(path.join(dir, f)).isFile()).sort();
   const entries = [];
   for (const f of files) {
-    const data = fs.readFileSync(path.join(dir, f));
+    const data = bundleData(dir, f);
     entries.push({ path: 'evidence/' + f, bytes: data.length, sha256: sha256(data), data });
   }
   for (const f of extraFiles) {

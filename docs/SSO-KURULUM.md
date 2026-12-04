@@ -2,7 +2,9 @@
 
 Bu belge, paketin OIDC istemcisini gerçek bir kimlik sağlayıcıya bağlamak için adım adım
 yol gösterir. Uygulama tarafındaki akış `src/orl/oidc.mjs` içinde: keşif belgesi,
-authorization-code, JWKS ile RS256 doğrulama, `iss`/`aud`/`exp`/`nonce` ve imzalı `state`.
+authorization-code, JWKS ile RS256/ES256 doğrulama, `iss`/`aud`/`exp`/`nonce` ve imzalı,
+tek kullanımlık `state`. IdP istekleri SSRF korumalıdır (iç/meta veri adresi yasak, yönlendirme
+izlenmez) ve issuer ile keşif belgesindeki tüm uç noktalar `https` olmalıdır.
 
 Sunucu adresi örneklerde `https://dora.ornek.local` varsayılmıştır; kendi adresinizle değiştirin.
 
@@ -49,7 +51,11 @@ https://login.microsoftonline.com/<TENANT_ID>/v2.0
 ### 1.3 Belirteç (token) yapılandırması
 
 **Token configuration → Add optional claim → ID token**: `email`, `preferred_username`, `name`
-ekleyin. Uygulama kullanıcıyı `email` (yoksa `sub`) ile eşler.
+ekleyin. Kullanıcının nasıl eşlendiği için bkz. **3.1 Hesap bağlama**.
+
+> **Entra `email_verified` göndermez.** Mevcut yerel hesapları e-postayla bağlamak istiyorsanız
+> uygulamada **"IdP e-postasına güven"** seçeneğini açın (yalnız kurumun kendi kiracısında;
+> çok kiracılı veya kişisel hesaplara açık kayıtta açmayın).
 
 > Not: Kişisel Microsoft hesaplarında `email` boş gelebilir; kurumsal hesaplarda
 > `preferred_username` genelde e-postadır. Eşleşme başarısız olursa `#giris=bu hesap için yetki
@@ -101,8 +107,26 @@ tek başına yönetici yetkisi vermez.
 | Client secret | Gizli değer (kaydettikten sonra görünmez) |
 | Etkin | ✔ |
 | Otomatik kullanıcı açma | Kurum politikasına göre |
+| IdP e-postasına güven | Yalnız IdP `email_verified` göndermiyorsa ve kiracı kurumunsa |
 
 Kaydettikten sonra giriş ekranında **"Kurumsal hesapla giriş (SSO)"** bağlantısı görünür.
+Issuer `https` değilse kayıt reddedilir.
+
+### 3.1 Hesap bağlama
+
+SSO kimliği yerel kullanıcıya şu sırayla bağlanır:
+
+1. **Kayıtlı bağ:** Daha önce bağlanmış kullanıcı (`iss` + `sub`) doğrudan bulunur. E-posta
+   değişse de bağ korunur.
+2. **E-posta:** Bağ yoksa, kullanıcı adı IdP'deki e-postayla aynı olan yerel hesap bulunur —
+   **yalnız** IdP e-postayı doğrulanmış (`email_verified: true`) bildiriyorsa ya da yönetici
+   "IdP e-postasına güven"i açtıysa. İlk eşleşmede bağ kaydedilir; başka bir SSO kimliğine
+   bağlı hesap yeniden bağlanmaz.
+3. **Otomatik açma:** Hâlâ eşleşme yoksa ve otomatik açma etkinse **kullanıcı** rolüyle hesap
+   açılır (kullanıcı adı doğrulanmış e-posta, yoksa `sso-<özet>`).
+
+Eski sürümde kullanıcı adı `sub` değerine eşit olan hesaplar artık bağlanmaz; bu hesapları
+bir kez e-postayla eşleyin veya yeniden açın.
 
 ---
 
@@ -128,10 +152,10 @@ Başarısızsa adres çubuğunda `#giris=<sebep>` görünür.
 |---|---|---|
 | `durum doğrulanamadı` | `state` çerezi kayboldu (10 dk aşıldı veya çerez engellendi) | Tekrar dene; tarayıcıda çerez engelini kaldır |
 | `durum süresi dolmuş` | Giriş 10 dakikada tamamlanmadı | Yeniden başlat |
-| `kimlik doğrulanamadı: imza` | JWKS anahtarı eşleşmiyor | Sağlayıcının `jwks_uri`'sini kontrol et |
-| `kimlik doğrulanamadı: audience` | Client ID uyuşmuyor | Client ID'yi sağlayıcıdakiyle eşleştir |
-| `kimlik doğrulanamadı: nonce` | Sağlayıcı `nonce`'u geri yansıtmıyor | Sağlayıcı OIDC uyumluluğunu kontrol et |
-| `bu hesap için yetki tanımlı değil` | Kullanıcı e-postası uygulamada yok | Kullanıcıyı Yönetim'den ekle veya otomatik açmayı aç |
+| `kimlik doğrulanamadı` | İmza, `aud`, `iss`, `exp` ya da `nonce` tutmadı (ayrıntı işlem kaydında: `login_sso_failed`) | `jwks_uri`, Client ID ve sağlayıcının OIDC uyumluluğunu kontrol et |
+| `SSO hatası — yöneticiye başvurun` | Keşif/token/JWKS isteği başarısız (ayrıntı sunucu günlüğünde) | `journalctl -u dora-ai-package` çıktısına bak; issuer `https` ve dışarıdan erişilebilir olmalı |
+| `bu hesap için yetki tanımlı değil` | Bağlı hesap yok, e-posta doğrulanmamış ya da eşleşmedi | Kullanıcıyı Yönetim'den ekle, gerekirse "IdP e-postasına güven"i aç veya otomatik açmayı aç |
+| `bu hesap başka bir SSO kimliğine bağlı` | Yerel hesap başka bir `sub`'a bağlanmış | Yönetimde hesabı kontrol et |
 | `SSO kapalı` | Etkin değil | Yönetim'den etkinleştir |
 
 ---
@@ -143,8 +167,8 @@ Başarısızsa adres çubuğunda `#giris=<sebep>` görünür.
 - `auto_provision` **kapalıyken** tanınmayan kullanıcı reddedilir — önerilen varsayılan.
 - SSO ile gelen kullanıcı **asla yönetici** olmaz; rol ataması uygulama içinden yapılır.
 - Oturum süresi diğer girişlerle aynı (`Yönetim → Oturum süresi`).
-- IdP'de MFA/koşullu erişim açıksa ikinci faktör orada uygulanır; uygulamanın TOTP'si ayrıca
-  istenmez (kullanıcı adı/parola ile giriş yapanlar için geçerlidir).
+- IdP'de MFA/koşullu erişim açıksa ikinci faktör orada uygulanır. Kullanıcı uygulamada da
+  iki adımlı doğrulamayı açtıysa SSO girişinden sonra kod ayrıca istenir.
 
 ---
 

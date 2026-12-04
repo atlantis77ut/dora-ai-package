@@ -112,7 +112,7 @@ const MIME = {
 };
 
 // ── deneme sınırı ────────────────────────────────────────
-// Anahtarlar: pw:<ip>|<kullanıcı>, pwu:<kullanıcı>, otp:<uid>, pwc:<uid>, setup:<ip>, reset:<ip>.
+// Anahtarlar: pw:<ip>|<kullanıcı>, pwu:<kullanıcı>, pwip:<ip>, otp:<uid>, pwc:<uid>, setup:<ip>, reset:<ip>.
 // Her kilitte süre ikiye katlanır (en çok 32 kat); bellek MAX_TRACKED kayıtla sınırlı.
 const MAX_TRACKED = 10_000;
 const FORGET_MS = 60 * 60_000;
@@ -825,13 +825,16 @@ async function api(req, res, urlPathRaw, method) {
     const ip = clientIp(req);
     const ipKey = 'pw:' + ip + '|' + uname;
     const userKey = 'pwu:' + uname;
-    if (throttled(ipKey) || throttled(userKey)) return tooMany(res);
+    // tek IP'den çok sayıda kullanıcı adı (püskürtme): her deneme scrypt maliyeti taşır
+    const sprayKey = 'pwip:' + ip;
+    if (throttled(ipKey) || throttled(userKey) || throttled(sprayKey)) return tooMany(res);
     const hours = sessionHours();
     const r = auth.login(body.username, body.password, hours);
     if (!r.ok) {
       recordFailure(ipKey);
       // dağıtık deneme: kullanıcı başına daha geniş eşik
       recordFailure(userKey, { limit: 20, lockMs: 5 * 60_000 });
+      recordFailure(sprayKey, { limit: 30, lockMs: 5 * 60_000 });
       auth.audit(uname || '-', 'login_failed', ip);
       return sendJson(res, 401, { ok: false, error: r.error });
     }

@@ -85,6 +85,11 @@ function openSocket(cfg) {
   return net.connect({ host: cfg.host, port });
 }
 
+function isLoopbackHost(host) {
+  const h = String(host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
 function b64(s) {
   return Buffer.from(String(s), 'utf8').toString('base64');
 }
@@ -107,7 +112,8 @@ export async function sendMail(cfg, msg, { timeoutMs = 15000 } = {}) {
     session.write('EHLO dora.local');
     r = await session.reply(timeoutMs);
     if (r.code !== 250) throw new Error('EHLO hatası: ' + r.text);
-    const caps = r.text.toUpperCase();
+    let caps = r.text.toUpperCase();
+    let secured = Boolean(cfg.secure);
 
     if (!cfg.secure && /STARTTLS/.test(caps)) {
       session.write('STARTTLS');
@@ -123,15 +129,23 @@ export async function sendMail(cfg, msg, { timeoutMs = 15000 } = {}) {
       session.socket.setEncoding('utf8');
       session.socket.on('data', (chunk) => {
         session.buf += chunk;
+        if (session.buf.length > MAX_REPLY) session.buf = session.buf.slice(-MAX_REPLY);
         session.flush();
       });
       session.socket.on('error', (e) => session.fail(e));
       session.write('EHLO dora.local');
       r = await session.reply(timeoutMs);
       if (r.code !== 250) throw new Error('STARTTLS sonrası EHLO hatası: ' + r.text);
+      // şifreleme öncesi yetenek listesi araya giren tarafından değiştirilmiş olabilir
+      caps = r.text.toUpperCase();
+      secured = true;
     }
 
     if (cfg.user) {
+      // parola düz metin gönderilmez (STARTTLS sıyırma); yalnız aynı makinedeki aktarıcıya izin
+      if (!secured && !isLoopbackHost(cfg.host)) {
+        throw new Error('SMTP bağlantısı şifreli değil (STARTTLS yok) — kimlik bilgisi gönderilmedi');
+      }
       const mech = /AUTH[^\n]*PLAIN/i.test(caps) ? 'PLAIN' : 'LOGIN';
       if (mech === 'PLAIN') {
         session.write('AUTH PLAIN ' + b64('\u0000' + cfg.user + '\u0000' + (cfg.pass ?? '')));
