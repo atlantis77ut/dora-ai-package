@@ -93,7 +93,9 @@ scripts\demo.cmd
 ```
 
 Örnek veriyle C1→C6 fazlarını çalıştırır, her kapı kontrolünü tek tek yazar.
-Sonuç: `6/6 faz geçildi`. Gerçek kuruluma dokunmaz, kendi geçici oturumunu açar ve siler.
+Sonuç ticari lisansla `6/6 faz geçildi`. Lisans yoksa (deneme modu) `5/6` olur: C6 kapısı `[LIC]`
+ile durur, bu beklenen davranıştır. Gerçek kuruluma dokunmaz, kendi geçici oturumunu açar; başarılı
+koşuda siler.
 
 ### 3. Kanıt paketi ve bildirim formu
 

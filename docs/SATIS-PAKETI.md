@@ -1,6 +1,6 @@
 # Satış Paketi — DORA AI Ajan Paketi
 
-9 Kasım 2026 · v1.1.0 · ustauretim
+4 Aralık 2026 · v1.0.0 · ustauretim
 
 ---
 
