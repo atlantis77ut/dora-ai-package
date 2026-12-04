@@ -52,7 +52,7 @@ test('totp: kurtarma kodları benzersiz ve biçimli', () => {
   const codes = generateRecoveryCodes();
   assert.equal(codes.length, 10);
   assert.equal(new Set(codes).size, 10);
-  for (const c of codes) assert.match(c, /^[0-9A-F]{5}-[0-9A-F]{5}$/);
+  for (const c of codes) assert.match(c, /^[0-9A-F]{5}(-[0-9A-F]{5}){3}$/);
 });
 
 test('totp: kurtarma kodu özeti büyük/küçük harf duyarsız', () => {

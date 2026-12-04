@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 ustauretim
 // Oturum deposu: .dora-onboarding/<sessionId>/ altında JSON artefaktlar.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -12,7 +13,7 @@ export function sessionsRoot(cwd = process.cwd()) {
 
 export function newId(now = new Date()) {
   const y = now.getFullYear();
-  const rand = Math.random().toString(36).slice(2, 8);
+  const rand = crypto.randomBytes(4).toString('hex');
   return `ob-${y}-${rand}`;
 }
 

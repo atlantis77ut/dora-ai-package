@@ -164,6 +164,7 @@ function renderLogin(mode = 'login') {
       <p class="sub">${bootstrap
         ? 'Bu kurulumda henüz kullanıcı yok. İlk hesap yönetici olarak oluşturulur.'
         : 'Kullanıcı adı ve parolanızı girin.'}</p>
+      ${bootstrap ? '<div class="row"><label>Kurulum anahtarı</label><input id="bSetup" autocomplete="off" placeholder="web-data/bootstrap-token dosyasındaki değer"></div>' : ''}
       ${bootstrap ? '<div class="row"><label>Ad soyad</label><input id="bName" placeholder="Ad Soyad"></div>' : ''}
       <div class="row"><label>Kullanıcı adı</label><input id="bUser" autocomplete="username" placeholder="admin"></div>
       <div class="row"><label>Parola</label><input id="bPass" type="password" autocomplete="${bootstrap ? 'new-password' : 'current-password'}" placeholder="en az 8 karakter"></div>
@@ -180,7 +181,7 @@ function renderLogin(mode = 'login') {
     btn.textContent = 'bekleyin…';
     try {
       const payload = bootstrap
-        ? { username: $('#bUser').value, password: $('#bPass').value, name: $('#bName')?.value }
+        ? { username: $('#bUser').value, password: $('#bPass').value, name: $('#bName')?.value, setup_token: $('#bSetup')?.value.trim() }
         : { username: $('#bUser').value, password: $('#bPass').value };
       const res = await api(bootstrap ? '/api/auth/bootstrap' : '/api/auth/login', {
         method: 'POST',
@@ -561,6 +562,7 @@ function viewYonetim() {
       <div class="actions">
         <label class="sub"><input type="checkbox" id="oidcEnabled" style="width:auto"> Etkin</label>
         <label class="sub"><input type="checkbox" id="oidcAuto" style="width:auto"> Bilinmeyen kullanıcıyı otomatik aç (rol: kullanıcı)</label>
+        <label class="sub" title="IdP email_verified göndermiyorsa (ör. Entra ID) yerel hesaba e-postayla bağlamaya izin verir. Yalnız kurumun kendi IdP'sinde açın."><input type="checkbox" id="oidcTrustEmail" style="width:auto"> IdP e-postasına güven</label>
         <button class="primary" id="oidcSave">Kaydet</button>
         <span class="sub" id="oidcMsg"></span>
       </div>
@@ -991,6 +993,7 @@ function bindYonetim() {
       if ($('#oidcRedirect')) $('#oidcRedirect').value = c.redirect_uri ?? '';
       if ($('#oidcEnabled')) $('#oidcEnabled').checked = Boolean(c.enabled);
       if ($('#oidcAuto')) $('#oidcAuto').checked = Boolean(c.auto_provision);
+      if ($('#oidcTrustEmail')) $('#oidcTrustEmail').checked = Boolean(c.trust_email);
     })
     .catch(() => {});
 
@@ -1005,6 +1008,7 @@ function bindYonetim() {
           redirect_uri: $('#oidcRedirect').value.trim(),
           client_secret: $('#oidcSecret').value.trim() || undefined,
           auto_provision: $('#oidcAuto').checked,
+          trust_email: $('#oidcTrustEmail').checked,
         }),
       });
       toast('SSO ayarları kaydedildi', 'ok');
@@ -1465,11 +1469,11 @@ async function loadStep3() {
   let inv = 0, agents = 0;
   try {
     const a = await api(`/api/sessions/${sid}/artifacts/ict-inventory.json`);
-    inv = (a.value.assets ?? []).length;
+    inv = Array.isArray(a.value?.assets) ? a.value.assets.length : 0;
   } catch { /* yok */ }
   try {
     const b = await api(`/api/sessions/${sid}/artifacts/agent-activation.json`);
-    agents = (b.value.activated ?? []).length;
+    agents = Array.isArray(b.value?.activated) ? b.value.activated.length : 0;
   } catch { /* yok */ }
   const box = $('#step3Info');
   if (box) box.innerHTML = `Envanterde <b>${inv}</b> varlık · <b>${agents}</b> sorumlu ajan tanımlı`;
@@ -2185,7 +2189,9 @@ function viewGuvenlik() {
           ? `<p class="sub">Doğrulama uygulamanızla giriş yapıyorsunuz. Kapatmak için parolanızı girin.</p>
              <div class="row"><label>Parola</label><input id="tfaPass" type="password"></div>
              <div class="actions"><button class="danger" id="tfaOff">Kapat</button></div>`
-          : `<div class="actions"><button class="primary" id="tfaStart">Kurulumu başlat</button></div>
+          : `<p class="sub">Kurulumu başlatmak için parolanızı girin.</p>
+             <div class="row"><label>Parola</label><input id="tfaSetupPass" type="password" autocomplete="current-password"></div>
+             <div class="actions"><button class="primary" id="tfaStart">Kurulumu başlat</button></div>
              <div id="tfaBox"></div>`
       }
     </div>`;
@@ -2194,7 +2200,8 @@ function viewGuvenlik() {
 function bindGuvenlik() {
   $('#tfaStart')?.addEventListener('click', async () => {
     try {
-      const r = await api('/api/auth/2fa/setup', { method: 'POST', body: '{}' });
+      const r = await api('/api/auth/2fa/setup', { method: 'POST', body: JSON.stringify({ password: $('#tfaSetupPass').value }) });
+      $('#tfaSetupPass').value = '';
       $('#tfaBox').innerHTML = `
         <div class="card" style="background:#0f1626;margin-top:14px">
           <h2>1) Uygulamaya ekleyin</h2>
@@ -2666,6 +2673,14 @@ function renderShell() {
 }
 
 function render() {
+  const otp = location.hash.match(/^#otp=([A-Za-z0-9_.%-]+)$/);
+  if (otp && !state.user) {
+    // meydan okuma adres çubuğunda/geçmişte kalmasın
+    history.replaceState(null, '', location.pathname + location.search);
+    renderShell();
+    renderOtp(decodeURIComponent(otp[1]));
+    return;
+  }
   const rt = resetToken();
   if (rt && !state.user) {
     renderReset(rt);

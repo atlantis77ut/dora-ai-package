@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, createAuthStore } from '../../src/orl/auth.mjs';
+import { generateSecret, totp } from '../../src/orl/totp.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dora-auth-'));
 
@@ -75,10 +77,118 @@ test('auth: parola değişince eski token geçersizleşir', () => {
 test('auth: refresh yeni token üretir', () => {
   const store = createAuthStore(tmp());
   const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
-  const fresh = store.refresh(b.user, 4);
+  const session = store.verify(b.token);
+  const fresh = store.refresh(session, 4);
   assert.ok(fresh);
   const v = store.verify(fresh);
   assert.equal(v.user.username, 'admin');
+  assert.equal(v.sid, session.sid, 'yenileme aynı oturumu sürdürür');
+  assert.equal(v.at, session.at, 'ilk giriş anı korunur');
+  assert.equal(store.refresh(b.user, 4), null, 'oturum yükü olmadan yenileme yok');
+});
+
+test('auth: çıkış oturumu iptal eder, diğer oturum sürer', () => {
+  const dir = tmp();
+  const store = createAuthStore(dir);
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  const other = store.login('admin', 'Yonetici123');
+  store.revoke(store.verify(b.token));
+  assert.equal(store.verify(b.token), null);
+  assert.ok(store.verify(other.token));
+  assert.equal(createAuthStore(dir).verify(b.token), null, 'iptal yeniden başlatmada da geçerli');
+});
+
+test('auth: sid taşımayan eski biçim token reddedilir', () => {
+  const dir = tmp();
+  const store = createAuthStore(dir);
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  const u = JSON.parse(fs.readFileSync(path.join(dir, 'users.json'), 'utf8'))[0];
+  const key = fs.readFileSync(path.join(dir, 'secret.key'), 'utf8').trim();
+  const body = Buffer.from(JSON.stringify({ uid: u.id, role: 'admin', pv: u.hash.slice(0, 8), exp: Date.now() + 60000 })).toString('base64url');
+  const legacy = body + '.' + crypto.createHmac('sha256', key).update(body).digest('base64url');
+  assert.equal(store.verify(legacy), null);
+  assert.ok(store.verify(b.token));
+});
+
+test('auth: kurulum anahtarı zorunluysa yanlış/eksik anahtar reddedilir', () => {
+  const store = createAuthStore(tmp(), { requireSetupToken: true });
+  const setup = store.ensureSetupToken();
+  assert.ok(setup && setup.length >= 20);
+  assert.equal(store.bootstrap({ username: 'admin', password: 'Yonetici123' }).ok, false);
+  assert.equal(store.bootstrap({ username: 'admin', password: 'Yonetici123', setup_token: 'yanlis' }).ok, false);
+  const r = store.bootstrap({ username: 'admin', password: 'Yonetici123', setup_token: setup });
+  assert.equal(r.ok, true);
+  assert.equal(store.ensureSetupToken(), null, 'kurulumdan sonra anahtar yok');
+});
+
+test('auth: checkPassword yan etkisiz doğrular', () => {
+  const dir = tmp();
+  const store = createAuthStore(dir);
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  assert.equal(store.checkPassword(b.user.id, 'Yonetici123'), true);
+  assert.equal(store.checkPassword(b.user.id, 'yanlis'), false);
+  assert.equal(store.checkPassword('usr-yok', 'Yonetici123'), false);
+  assert.equal(store.users()[0].last_login, null);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'audit.log'), 'utf8'), /\tlogin\t/);
+});
+
+test('auth: TOTP kodu ve meydan okuma tek kullanımlık', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  const secret = generateSecret();
+  assert.equal(store.setPendingTotp(b.user.id, secret).ok, true);
+  // etkinleştirme kodu bir önceki adımdan: girişte geçerli adım kullanılabilsin
+  assert.equal(store.enableTotp(b.user.id, totp(secret, { t: Date.now() - 30000 }), ['AAAAA-BBBBB']).ok, true);
+  assert.equal(store.setPendingTotp(b.user.id, generateSecret()).ok, false, 'açıkken yeniden kurulum yok');
+
+  const c1 = store.login('admin', 'Yonetici123');
+  assert.equal(c1.otpRequired, true);
+  assert.equal(store.challengeUser(c1.challenge), b.user.id);
+  const code = totp(secret);
+  assert.equal(store.verifyOtp(c1.challenge, code).ok, true);
+  assert.equal(store.challengeUser(c1.challenge), null, 'kullanılan meydan okuma geçersiz');
+  assert.equal(store.verifyOtp(c1.challenge, 'AAAAA-BBBBB').ok, false, 'meydan okuma tekrar kullanılamaz');
+
+  const c2 = store.login('admin', 'Yonetici123');
+  assert.equal(store.verifyOtp(c2.challenge, code).ok, false, 'aynı TOTP kodu tekrar kullanılamaz');
+  assert.equal(store.verifyOtp(c2.challenge, 'aaaaa-bbbbb').ok, true, 'kurtarma kodu çalışır');
+  const c3 = store.login('admin', 'Yonetici123');
+  assert.equal(store.verifyOtp(c3.challenge, 'AAAAA-BBBBB').ok, false, 'kurtarma kodu tek kullanımlık');
+  assert.equal(store.challengeUser('e30.abc'), null);
+});
+
+test('auth: son yöneticinin rolü düşürülemez', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  assert.equal(store.updateUser(b.user.id, { role: 'user' }).ok, false);
+  const second = store.createUser({ username: 'ikinci', password: 'Parola12345', role: 'admin' });
+  assert.equal(store.updateUser(b.user.id, { role: 'user' }).ok, true);
+  assert.equal(store.updateUser(second.user.id, { role: 'user' }).ok, false);
+});
+
+test('auth: denetim kaydına satır enjekte edilemez', () => {
+  const dir = tmp();
+  const store = createAuthStore(dir);
+  store.audit('x\n2000-01-01T00:00:00Z\tadmin\tuser_delete', 'login_failed', 'a\r\nb');
+  const lines = fs.readFileSync(path.join(dir, 'audit.log'), 'utf8').trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].split('\t').length, 4);
+});
+
+test('auth: SSO bağlama kuralları', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin@ornek.local', password: 'Yonetici123' });
+  const base = { iss: 'https://idp', sub: 's-1', email: 'admin@ornek.local' };
+  assert.equal(store.linkSso({ ...base }).ok, false, 'doğrulanmamış e-posta bağlanmaz');
+  assert.equal(store.linkSso({ ...base, sub: 'admin@ornek.local' }).ok, false, 'sub kullanıcı adıyla eşlenmez');
+  const linked = store.linkSso({ ...base, emailVerified: true });
+  assert.equal(linked.user.id, b.user.id);
+  assert.equal(store.linkSso({ iss: 'https://idp', sub: 's-1' }).user.id, b.user.id, 'kayıtlı bağ e-postasız da çalışır');
+  assert.equal(store.linkSso({ ...base, sub: 's-2', emailVerified: true }).ok, false, 'başka sub aynı hesaba bağlanamaz');
+  const prov = store.linkSso({ iss: 'https://idp', sub: 's-3', email: 'yeni@ornek.local', autoProvision: true });
+  assert.equal(prov.user.role, 'user');
+  assert.match(prov.user.username, /^sso-/, 'doğrulanmamış e-posta kullanıcı adı olmaz');
+  assert.equal(store.linkSso({ iss: 'https://idp', sub: 's-4', email: 'x@ornek.local', trustEmail: true, autoProvision: true }).user.username, 'x@ornek.local');
 });
 
 test('auth: kullanıcı oluşturma ve rol ataması', () => {

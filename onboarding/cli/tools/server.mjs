@@ -16,10 +16,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { parse } from '../src/orl/yaml.mjs';
-import { createAuthStore, COOKIE } from '../src/orl/auth.mjs';
+import { createAuthStore, COOKIE, MIN_PASSWORD } from '../src/orl/auth.mjs';
 import { evaluatePhase } from '../src/orl/checks.mjs';
 import { verify as verifyLicense, loadPublicKey } from '../src/orl/license.mjs';
-import { fetchSiemEvents, isBlockedEndpointHost } from '../src/orl/connectors/siem.mjs';
+import { fetchSiemEvents, isBlockedEndpointHost, siemFetch } from '../src/orl/connectors/siem.mjs';
 import { incidentFromEvent, shouldCreateIncident, mergeIncidents, nextSeq, normalizeRules, DEFAULT_KEYWORD_RULES } from '../src/orl/incident.mjs';
 import { buildBundle } from '../src/orl/evidence.mjs';
 import { createResetStore } from '../src/orl/reset.mjs';
@@ -30,9 +30,9 @@ import { buildManagementReport } from '../src/orl/report.mjs';
 import { buildIndex, search as searchIndex } from '../src/orl/search.mjs';
 import { sendMail, createOutbox } from '../src/orl/mailer.mjs';
 import { generateSecret, otpauthUrl, generateRecoveryCodes } from '../src/orl/totp.mjs';
-import { discover, buildAuthUrl, exchangeCode, fetchJwks, verifyIdToken, makeState, verifyState } from '../src/orl/oidc.mjs';
+import { discover, buildAuthUrl, exchangeCode, fetchJwks, verifyIdToken, makeState, verifyState, assertIdpUrl } from '../src/orl/oidc.mjs';
 import { parseInventoryCsv, INVENTORY_CSV_TEMPLATE } from '../src/orl/csv.mjs';
-import { isHttpsRequest } from '../src/orl/proxy.mjs';
+import { isHttpsRequest, isLoopback } from '../src/orl/proxy.mjs';
 import { resolveStatic } from '../src/orl/static.mjs';
 import crypto from 'node:crypto';
 
@@ -58,7 +58,7 @@ const { values } = parseArgs({
 if (values['data-dir']) DATA = path.resolve(values['data-dir']);
 if (values['sessions-dir']) SESSIONS = path.resolve(values['sessions-dir']);
 
-auth = createAuthStore(DATA);
+auth = createAuthStore(DATA, { requireSetupToken: true });
 resets = createResetStore(path.join(DATA, 'resets.json'), { readJson, writeJson });
 outbox = createOutbox(path.join(DATA, 'outbox.json'));
 
@@ -91,7 +91,7 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 const MIME = {
@@ -111,25 +111,64 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const loginAttempts = new Map(); // anahtar: kullanıcı adı → {count, until}
+// ── deneme sınırı ────────────────────────────────────────
+// Anahtarlar: pw:<ip>|<kullanıcı>, pwu:<kullanıcı>, otp:<uid>, pwc:<uid>, setup:<ip>, reset:<ip>.
+// Her kilitte süre ikiye katlanır (en çok 32 kat); bellek MAX_TRACKED kayıtla sınırlı.
+const MAX_TRACKED = 10_000;
+const FORGET_MS = 60 * 60_000;
+const attempts = new Map();
 
-function throttled(username) {
-  const rec = loginAttempts.get(String(username ?? '').toLowerCase());
-  if (!rec) return false;
-  if (rec.until && rec.until > Date.now()) return true;
-  if (rec.until && rec.until <= Date.now()) loginAttempts.delete(String(username ?? '').toLowerCase());
-  return false;
+function throttled(key) {
+  const rec = attempts.get(key);
+  return Boolean(rec && rec.until > Date.now());
 }
 
-function recordFailure(username) {
-  const key = String(username ?? '').toLowerCase();
-  const rec = loginAttempts.get(key) ?? { count: 0, until: 0 };
+function recordFailure(key, { limit = 5, lockMs = 60_000 } = {}) {
+  const now = Date.now();
+  let rec = attempts.get(key);
+  if (!rec || (rec.until <= now && now - rec.last > FORGET_MS)) rec = { count: 0, strikes: 0, last: now, until: 0 };
+  if (!attempts.has(key) && attempts.size >= MAX_TRACKED) {
+    for (const [k, r] of attempts) if (r.until <= now && now - r.last > 60_000) attempts.delete(k);
+    if (attempts.size >= MAX_TRACKED) attempts.delete(attempts.keys().next().value);
+  }
+  rec.last = now;
   rec.count += 1;
-  if (rec.count >= 5) {
-    rec.until = Date.now() + 60_000;
+  if (rec.count >= limit) {
+    rec.until = now + lockMs * 2 ** Math.min(rec.strikes, 5);
+    rec.strikes += 1;
     rec.count = 0;
   }
-  loginAttempts.set(key, rec);
+  attempts.delete(key);
+  attempts.set(key, rec);
+}
+
+function clearFailures(key) {
+  attempts.delete(key);
+}
+
+function tooMany(res) {
+  return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — bir süre sonra tekrar deneyin' });
+}
+
+/** İstemci adresi: X-Real-IP yalnız güvenilir vekilden (yerel ya da --trust-proxy) gelirse kullanılır. */
+function clientIp(req) {
+  const remote = String(req.socket?.remoteAddress ?? '');
+  if (TRUST_PROXY || isLoopback(remote)) {
+    const real = String(req.headers['x-real-ip'] ?? '').trim();
+    if (real && real.length <= 64) return real;
+  }
+  return remote;
+}
+
+function sessionHours() {
+  return Number(loadSettings().session_hours) || 8;
+}
+
+/** CSV hücresi: tırnaklanır; elektronik tabloda formül olarak çalışmasın diye = + - @ ile başlayan değere ' eklenir. */
+function csvCell(x) {
+  let v = String(x ?? '');
+  if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+  return `"${v.replace(/"/g, '""')}"`;
 }
 
 const version = (() => {
@@ -235,7 +274,7 @@ function listSessions() {
 }
 
 function newSession({ tier, regulator, jurisdiction }) {
-  const id = `ob-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = `ob-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex')}`;
   const dir = path.join(SESSIONS, id);
   fs.mkdirSync(dir, { recursive: true });
   const session = {
@@ -263,11 +302,21 @@ function newSession({ tier, regulator, jurisdiction }) {
   return session;
 }
 
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+
+/** Oturum kimliği: tek yol bileşeni, '.'/'..' ve ayraç içermez. */
+function validSessionId(id) {
+  const v = String(id ?? '');
+  return SESSION_ID_RE.test(v) && !v.includes('..');
+}
+
 function sessionDir(id) {
-  const safe = String(id).replace(/[^a-zA-Z0-9._-]/g, '');
-  const dir = path.join(SESSIONS, safe);
-  if (!dir.startsWith(SESSIONS)) throw new Error('geçersiz oturum');
-  return dir;
+  if (!validSessionId(id)) {
+    const e = new Error('geçersiz oturum');
+    e.status = 400;
+    throw e;
+  }
+  return path.join(SESSIONS, String(id));
 }
 
 function listArtifacts(id) {
@@ -374,7 +423,7 @@ async function runScheduledFetch({ reason = 'manual' } = {}) {
       const drafts = pool.map((e) => {
         const inc = incidentFromEvent(e, { sessionId: s.session_id, seq: seq++, rules });
         inc.reporting = createReporting(inc.detected_at);
-        inc.timeline = [{ at: new Date().toISOString(), by: me.user.username, action: 'created', detail: 'SIEM olayından taslak' }];
+        inc.timeline = [{ at: new Date().toISOString(), by: 'scheduler', action: 'created', detail: 'SIEM olayından taslak' }];
         return inc;
       });
       const merged = mergeIncidents(existing, drafts);
@@ -701,10 +750,13 @@ function getUser(req) {
   }
 }
 
-function setCookie(res, req, token, maxAge = 8 * 3600) {
+function sessionCookie(req, token, maxAge = 8 * 3600) {
   const secure = isHttps(req) ? '; Secure' : '';
-  const c = `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
-  res.setHeader('Set-Cookie', c);
+  return `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+function setCookie(res, req, token, maxAge = 8 * 3600) {
+  res.setHeader('Set-Cookie', sessionCookie(req, token, maxAge));
 }
 
 function clearCookie(res, req = {}) {
@@ -742,6 +794,11 @@ async function readBody(req, limit = 5 * 1024 * 1024) {
 async function api(req, res, urlPathRaw, method) {
   // .pdf uzantısı yolu eşleşmesini bozmasın
   const urlPath = urlPathRaw.replace(/\/report\.pdf$/, '/report');
+  // CSRF: tarayıcı formundan gelen basit istekler özel başlık taşıyamaz. Giriş, ilk kurulum,
+  // sıfırlama ve 2FA dahil tüm yazma istekleri için geçerli.
+  if (method !== 'GET' && method !== 'HEAD' && !req.headers['x-dora-csrf']) {
+    return sendJson(res, 403, { ok: false, error: 'CSRF başlığı yok (X-Dora-CSRF)' });
+  }
   // ── kimlik doğrulama (herkese açık uçlar) ──────────────
   if (urlPath === '/api/health') return sendJson(res, 200, { ok: true, version });
 
@@ -751,25 +808,34 @@ async function api(req, res, urlPathRaw, method) {
 
   if (urlPath === '/api/auth/bootstrap' && method === 'POST') {
     const body = await readBody(req);
+    const key = 'setup:' + clientIp(req);
+    if (throttled(key)) return tooMany(res);
     const r = auth.bootstrap(body);
-    if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
+    if (!r.ok) {
+      recordFailure(key);
+      return sendJson(res, 400, { ok: false, error: r.error });
+    }
     setCookie(res, req, r.token);
     return sendJson(res, 201, { ok: true, user: r.user });
   }
 
   if (urlPath === '/api/auth/login' && method === 'POST') {
     const body = await readBody(req);
-    if (throttled(body.username)) {
-      return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — 1 dakika sonra tekrar deneyin' });
-    }
-    const hours = Number(loadSettings().session_hours) || 8;
+    const uname = String(body.username ?? '').trim().toLowerCase().slice(0, 80);
+    const ip = clientIp(req);
+    const ipKey = 'pw:' + ip + '|' + uname;
+    const userKey = 'pwu:' + uname;
+    if (throttled(ipKey) || throttled(userKey)) return tooMany(res);
+    const hours = sessionHours();
     const r = auth.login(body.username, body.password, hours);
     if (!r.ok) {
-      recordFailure(body.username);
-      auth.audit(body.username || '-', 'login_failed');
+      recordFailure(ipKey);
+      // dağıtık deneme: kullanıcı başına daha geniş eşik
+      recordFailure(userKey, { limit: 20, lockMs: 5 * 60_000 });
+      auth.audit(uname || '-', 'login_failed', ip);
       return sendJson(res, 401, { ok: false, error: r.error });
     }
-    loginAttempts.delete(String(body.username).toLowerCase());
+    clearFailures(ipKey);
     if (r.otpRequired) {
       return sendJson(res, 200, { ok: true, otp_required: true, challenge: r.challenge });
     }
@@ -778,126 +844,15 @@ async function api(req, res, urlPathRaw, method) {
   }
 
   if (urlPath === '/api/auth/logout' && method === 'POST') {
-    // CSRF: tarayıcı formundan gelen basit istekler özel başlık taşıyamaz
-  if (method !== 'GET' && method !== 'HEAD' && !req.headers['x-dora-csrf']) {
-    return sendJson(res, 403, { ok: false, error: 'CSRF başlığı yok (X-Dora-CSRF)' });
-  }
-
-  if (urlPath === '/api/auth/oidc/status' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    return sendJson(res, 200, { enabled: Boolean(cfg.enabled && cfg.issuer && cfg.client_id), issuer: cfg.issuer ?? null });
-  }
-
-  if (urlPath === '/api/auth/oidc/start' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    if (!cfg.enabled || !cfg.issuer || !cfg.client_id) {
-      return sendJson(res, 400, { ok: false, error: 'SSO yapılandırılmamış' });
+    const me = getUser(req);
+    if (me) {
+      auth.revoke(me);
+      auth.audit(me.user.username, 'logout');
     }
-    try {
-      const disc = await discover(cfg.issuer);
-      const st = makeState(stateSecret());
-      const url = buildAuthUrl(cfg, { state: st.state, nonce: st.nonce, discovery: disc });
-      res.writeHead(302, {
-        Location: url,
-        'Set-Cookie': `dora_oidc=${encodeURIComponent(st.state)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${isHttps(req) ? '; Secure' : ''}`,
-      });
-      return res.end();
-    } catch (e) {
-      return sendJson(res, 502, { ok: false, error: 'SSO başlatılamadı: ' + e.message });
-    }
-  }
-
-  if (urlPath === '/api/auth/oidc/callback' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    const url = new URL(req.url, 'http://localhost');
-    const code = url.searchParams.get('code') ?? '';
-    const state = url.searchParams.get('state') ?? '';
-    const cookieState = parseCookies(req).dora_oidc ?? '';
-    const fail = (msg) => {
-      res.writeHead(302, { Location: '/app/#giris=' + encodeURIComponent(msg) });
-      return res.end();
-    };
-    if (!cfg.enabled || !cfg.issuer) return fail('SSO kapalı');
-    if (!code || !state || state !== cookieState) return fail('durum doğrulanamadı');
-    try {
-      const disc = await discover(cfg.issuer);
-      const tokenCfg = { ...cfg, token_endpoint: disc.token_endpoint, jwks_uri: disc.jwks_uri };
-      const st = verifyState(stateSecret(), state);
-      if (!st) return fail('durum süresi dolmuş');
-      const tok = await exchangeCode(tokenCfg, code);
-      const jwks = await fetchJwks(tokenCfg);
-      const v = verifyIdToken(tok.id_token, jwks, {
-        issuer: cfg.issuer,
-        clientId: cfg.client_id,
-        nonce: st.nonce,
-      });
-      if (!v.valid) return fail('kimlik doğrulanamadı: ' + v.reason);
-      const claims = v.claims;
-      const email = String(claims.email ?? '').toLowerCase();
-      const list = auth.users();
-      let user = list.find((u) => u.username.toLowerCase() === email || u.username === claims.sub);
-      if (!user && cfg.auto_provision) {
-        const created = auth.createUser({
-          username: email || String(claims.sub).slice(0, 40),
-          password: crypto.randomBytes(24).toString('base64url'),
-          name: claims.name ?? email,
-          role: 'user',
-        });
-        if (!created.ok) return fail('kullanıcı oluşturulamadı');
-        user = created.user;
-      }
-      if (!user) return fail('bu hesap için yetki tanımlı değil');
-      const hours = Number(loadSettings().session_hours) || 8;
-      // SSO kullanıcısının parolası yok; doğrudan oturum token'ı üret
-      const token = auth.refresh(user, hours);
-      auth.audit(user.username, 'login_sso', cfg.issuer);
-      setCookie(res, req, token, hours * 3600);
-      res.writeHead(302, { Location: '/app/#genel' });
-      return res.end();
-    } catch (e) {
-      return fail('SSO hatası: ' + e.message);
-    }
-  }
-
-  if (urlPath === '/api/auth/reset' && method === 'POST') {
-    const body = await readBody(req);
-    const r = resets.consume(body.token);
-    if (!r.ok) {
-      auth.audit('-', 'reset_failed');
-      return sendJson(res, 400, { ok: false, error: r.error });
-    }
-    const upd = auth.updateUser(r.uid, { password: body.password });
-    if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
-    auth.audit(upd.user.username, 'reset_completed', 'tek kullanımlık bağlantı');
-    return sendJson(res, 200, { ok: true, username: upd.user.username });
-  }
-
-  if (urlPath === '/api/auth/2fa/verify' && method === 'POST') {
-    const body = await readBody(req);
-    if (throttled('otp:' + String(body.challenge ?? '').slice(0, 16))) {
-      return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — 1 dakika sonra tekrar deneyin' });
-    }
-    const hours = Number(loadSettings().session_hours) || 8;
-    const r = auth.verifyOtp(String(body.challenge ?? ''), body.code, hours);
-    if (!r.ok) {
-      recordFailure('otp:' + String(body.challenge ?? '').slice(0, 16));
-      return sendJson(res, 401, { ok: false, error: r.error });
-    }
-    setCookie(res, req, r.token, hours * 3600);
-    return sendJson(res, 200, { ok: true, user: r.user });
-  }
-
-  const me = getUser(req);
-    if (me) auth.audit(me.user.username, 'logout');
     clearCookie(res, req);
     return sendJson(res, 200, { ok: true });
   }
 
-  // CSRF: tarayıcı formundan gelen basit istekler özel başlık taşıyamaz
-  if (method !== 'GET' && method !== 'HEAD' && !req.headers['x-dora-csrf']) {
-    return sendJson(res, 403, { ok: false, error: 'CSRF başlığı yok (X-Dora-CSRF)' });
-  }
-
   if (urlPath === '/api/auth/oidc/status' && method === 'GET') {
     const cfg = loadSettings().oidc ?? {};
     return sendJson(res, 200, { enabled: Boolean(cfg.enabled && cfg.issuer && cfg.client_id), issuer: cfg.issuer ?? null });
@@ -918,7 +873,8 @@ async function api(req, res, urlPathRaw, method) {
       });
       return res.end();
     } catch (e) {
-      return sendJson(res, 502, { ok: false, error: 'SSO başlatılamadı: ' + e.message });
+      console.error('SSO başlatılamadı:', e?.message ?? e);
+      return sendJson(res, 502, { ok: false, error: 'SSO başlatılamadı — yöneticiye başvurun' });
     }
   }
 
@@ -928,17 +884,20 @@ async function api(req, res, urlPathRaw, method) {
     const code = url.searchParams.get('code') ?? '';
     const state = url.searchParams.get('state') ?? '';
     const cookieState = parseCookies(req).dora_oidc ?? '';
-    const fail = (msg) => {
-      res.writeHead(302, { Location: '/app/#giris=' + encodeURIComponent(msg) });
+    // durum çerezi tek kullanımlık: her sonuçta silinir
+    const clearState = `dora_oidc=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttps(req) ? '; Secure' : ''}`;
+    const redirect = (location, cookies = []) => {
+      res.writeHead(302, { Location: location, 'Set-Cookie': [clearState, ...cookies] });
       return res.end();
     };
+    const fail = (msg) => redirect('/app/#giris=' + encodeURIComponent(msg));
     if (!cfg.enabled || !cfg.issuer) return fail('SSO kapalı');
-    if (!code || !state || state !== cookieState) return fail('durum doğrulanamadı');
+    if (!code || !state || !cookieState || state !== cookieState) return fail('durum doğrulanamadı');
     try {
-      const disc = await discover(cfg.issuer);
-      const tokenCfg = { ...cfg, token_endpoint: disc.token_endpoint, jwks_uri: disc.jwks_uri };
       const st = verifyState(stateSecret(), state);
       if (!st) return fail('durum süresi dolmuş');
+      const disc = await discover(cfg.issuer);
+      const tokenCfg = { ...cfg, token_endpoint: disc.token_endpoint, jwks_uri: disc.jwks_uri };
       const tok = await exchangeCode(tokenCfg, code);
       const jwks = await fetchJwks(tokenCfg);
       const v = verifyIdToken(tok.id_token, jwks, {
@@ -946,38 +905,50 @@ async function api(req, res, urlPathRaw, method) {
         clientId: cfg.client_id,
         nonce: st.nonce,
       });
-      if (!v.valid) return fail('kimlik doğrulanamadı: ' + v.reason);
-      const claims = v.claims;
-      const email = String(claims.email ?? '').toLowerCase();
-      const list = auth.users();
-      let user = list.find((u) => u.username.toLowerCase() === email || u.username === claims.sub);
-      if (!user && cfg.auto_provision) {
-        const created = auth.createUser({
-          username: email || String(claims.sub).slice(0, 40),
-          password: crypto.randomBytes(24).toString('base64url'),
-          name: claims.name ?? email,
-          role: 'user',
-        });
-        if (!created.ok) return fail('kullanıcı oluşturulamadı');
-        user = created.user;
+      if (!v.valid) {
+        auth.audit('-', 'login_sso_failed', v.reason);
+        return fail('kimlik doğrulanamadı');
       }
-      if (!user) return fail('bu hesap için yetki tanımlı değil');
-      const hours = Number(loadSettings().session_hours) || 8;
-      // SSO kullanıcısının parolası yok; doğrudan oturum token'ı üret
-      const token = auth.refresh(user, hours);
-      auth.audit(user.username, 'login_sso', cfg.issuer);
-      setCookie(res, req, token, hours * 3600);
-      res.writeHead(302, { Location: '/app/#genel' });
-      return res.end();
+      const c = v.claims;
+      // Bağlama kuralları auth.linkSso içinde: önce kayıtlı (iss, sub), sonra yalnız doğrulanmış
+      // (ya da yöneticinin güvendiği) e-posta, en son açıksa otomatik hesap (rol: kullanıcı).
+      const link = auth.linkSso({
+        iss: String(c.iss ?? cfg.issuer),
+        sub: c.sub,
+        email: c.email,
+        emailVerified: c.email_verified === true || c.email_verified === 'true',
+        trustEmail: Boolean(cfg.trust_email),
+        autoProvision: Boolean(cfg.auto_provision),
+        name: c.name,
+      });
+      if (!link.ok) {
+        auth.audit('-', 'login_sso_denied', link.error);
+        return fail(link.error);
+      }
+      const hours = sessionHours();
+      const ses = auth.startSession(link.user.id, hours);
+      if (!ses.ok) return fail('oturum açılamadı');
+      // TOTP açıksa SSO da kodu ister; meydan okuma kısa ömürlü ve tek kullanımlık
+      if (ses.otpRequired) return redirect('/app/#otp=' + encodeURIComponent(ses.challenge));
+      auth.audit(link.user.username, 'login_sso', cfg.issuer);
+      return redirect('/app/#genel', [sessionCookie(req, ses.token, hours * 3600)]);
     } catch (e) {
-      return fail('SSO hatası: ' + e.message);
+      console.error('SSO hatası:', e?.message ?? e);
+      return fail('SSO hatası — yöneticiye başvurun');
     }
   }
 
   if (urlPath === '/api/auth/reset' && method === 'POST') {
     const body = await readBody(req);
+    const key = 'reset:' + clientIp(req);
+    if (throttled(key)) return tooMany(res);
+    // parola kuralı bağlantı tüketilmeden denetlenir (kısa parola bağlantıyı yakmasın)
+    if (String(body.password ?? '').length < MIN_PASSWORD) {
+      return sendJson(res, 400, { ok: false, error: `parola en az ${MIN_PASSWORD} karakter` });
+    }
     const r = resets.consume(body.token);
     if (!r.ok) {
+      recordFailure(key, { limit: 10 });
       auth.audit('-', 'reset_failed');
       return sendJson(res, 400, { ok: false, error: r.error });
     }
@@ -989,34 +960,60 @@ async function api(req, res, urlPathRaw, method) {
 
   if (urlPath === '/api/auth/2fa/verify' && method === 'POST') {
     const body = await readBody(req);
-    if (throttled('otp:' + String(body.challenge ?? '').slice(0, 16))) {
-      return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — 1 dakika sonra tekrar deneyin' });
-    }
-    const hours = Number(loadSettings().session_hours) || 8;
-    const r = auth.verifyOtp(String(body.challenge ?? ''), body.code, hours);
+    const challenge = String(body.challenge ?? '');
+    // sayaç kullanıcıya bağlı: yeni meydan okuma almak sayacı sıfırlamaz
+    const uid = auth.challengeUser(challenge);
+    if (!uid) return sendJson(res, 401, { ok: false, error: 'süre doldu, tekrar giriş yapın' });
+    const key = 'otp:' + uid;
+    if (throttled(key)) return tooMany(res);
+    const hours = sessionHours();
+    const r = auth.verifyOtp(challenge, body.code, hours);
     if (!r.ok) {
-      recordFailure('otp:' + String(body.challenge ?? '').slice(0, 16));
+      recordFailure(key);
       return sendJson(res, 401, { ok: false, error: r.error });
     }
+    clearFailures(key);
     setCookie(res, req, r.token, hours * 3600);
     return sendJson(res, 200, { ok: true, user: r.user });
   }
 
   const me = getUser(req);
 
+  /** Hassas işlem öncesi parola denetimi (deneme sınırlı); hata varsa yanıtı gönderir ve false döner. */
+  const recheckPassword = (password, error = 'parola hatalı') => {
+    const key = 'pwc:' + me.user.id;
+    if (throttled(key)) {
+      tooMany(res);
+      return false;
+    }
+    if (!auth.checkPassword(me.user.id, password)) {
+      recordFailure(key);
+      sendJson(res, 400, { ok: false, error });
+      return false;
+    }
+    clearFailures(key);
+    return true;
+  };
+
   if (urlPath === '/api/auth/password' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
-    const check = auth.login(me.user.username, body.current);
-    if (!check.ok) return sendJson(res, 400, { ok: false, error: 'mevcut parola hatalı' });
+    if (!recheckPassword(body.current, 'mevcut parola hatalı')) return;
     const upd = auth.updateUser(me.user.id, { password: body.password });
     if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
     auth.audit(me.user.username, 'password_change', 'kendi hesabı');
+    // diğer oturumlar parola sürümüyle düşer; bu oturum aynı kimlikle sürer
+    const hours = sessionHours();
+    const token = auth.refresh(me, hours);
+    if (token) setCookie(res, req, token, hours * 3600);
     return sendJson(res, 200, { ok: true });
   }
 
   if (urlPath === '/api/auth/2fa/setup' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
+    const body = await readBody(req);
+    // çalınmış bir oturum 2FA'yı kendi cihazına bağlayamasın
+    if (!recheckPassword(body.password)) return;
     const secret = generateSecret();
     const r = auth.setPendingTotp(me.user.id, secret);
     if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
@@ -1039,8 +1036,7 @@ async function api(req, res, urlPathRaw, method) {
   if (urlPath === '/api/auth/2fa/disable' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
-    const check = auth.login(me.user.username, body.password);
-    if (!check.ok) return sendJson(res, 400, { ok: false, error: 'parola hatalı' });
+    if (!recheckPassword(body.password)) return;
     auth.disableTotp(me.user.id);
     return sendJson(res, 200, { ok: true });
   }
@@ -1052,11 +1048,13 @@ async function api(req, res, urlPathRaw, method) {
 
   if (urlPath === '/api/auth/refresh' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
-    const hours = Number(loadSettings().session_hours) || 8;
-    const token = auth.refresh(me.user, hours);
+    const hours = sessionHours();
+    // aynı sid ve ilk giriş anı korunur: mutlak oturum sınırı yenilemeyle uzamaz
+    const token = auth.refresh(me, hours);
     if (!token) return sendJson(res, 401, { ok: false, error: 'oturum yenilenemedi' });
     setCookie(res, req, token, hours * 3600);
-    return sendJson(res, 200, { ok: true, exp: Date.now() + hours * 3600 * 1000, session_hours: hours });
+    const exp = auth.verify(token)?.exp ?? Date.now() + hours * 3600 * 1000;
+    return sendJson(res, 200, { ok: true, exp, session_hours: hours });
   }
 
   if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
@@ -1129,7 +1127,7 @@ async function api(req, res, urlPathRaw, method) {
     if (urlPath === '/api/audit.csv' && method === 'GET') {
       const rows = auth.listAudit(1000);
       const csv = ['zaman,kullanici,islem,hedef']
-        .concat(rows.map((e) => [e.at, e.user, e.action, e.target ?? ''].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')))
+        .concat(rows.map((e) => [e.at, e.user, e.action, e.target ?? ''].map(csvCell).join(',')))
         .join('\n');
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -1235,7 +1233,16 @@ async function api(req, res, urlPathRaw, method) {
       redirect_uri: String(body.redirect_uri ?? '').slice(0, 300),
       scopes: String(body.scopes ?? 'openid email profile').slice(0, 120),
       auto_provision: Boolean(body.auto_provision),
+      // IdP email_verified göndermiyorsa (ör. Entra) e-postaya güven; yalnız kurumun kendi IdP'sinde açın
+      trust_email: Boolean(body.trust_email),
     };
+    if (s.oidc.issuer) {
+      try {
+        assertIdpUrl(s.oidc.issuer);
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, error: e.message });
+      }
+    }
     saveSettings(s);
     if (typeof body.client_secret === 'string' && body.client_secret.trim()) {
       const sec = loadSecrets();
@@ -1470,8 +1477,9 @@ async function api(req, res, urlPathRaw, method) {
   if (urlPath === '/api/sessions/active' && method === 'POST') {
     const body = await readBody(req);
     const id = String(body.session_id ?? '');
-    const dir = path.join(SESSIONS, id.replace(/[^a-zA-Z0-9._-]/g, ''));
-    if (!id || !fs.existsSync(dir)) return sendJson(res, 404, { ok: false, error: 'oturum bulunamadı' });
+    if (!validSessionId(id) || !fs.existsSync(path.join(SESSIONS, id, 'session.json'))) {
+      return sendJson(res, 404, { ok: false, error: 'oturum bulunamadı' });
+    }
     const s = loadSettings();
     s.active_session = id;
     saveSettings(s);
@@ -1502,16 +1510,35 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'artifacts') {
-      // Yapısal/operasyonel dosyalar artefakt değil; kendi uçlarıyla yönetilir.
-      // session.json lisans anahtarını taşır — buradan okunup/yazılması hem sızıntı hem
-      // oturum bozulması riski (bkz. listArtifacts aynı kuralı uygular).
-      const STRUCTURAL = new Set(['session.json', 'incidents.json', 'incident-record.json', 'siem-events.json', 'approvals.json']);
-      if (artifact && STRUCTURAL.has(path.basename(artifact))) {
+      // Yapısal dosyalar (lisans anahtarı, olay/onay kayıtları) burada hiç okunmaz/yazılmaz.
+      // Kapı denetimlerinin okuduğu ve sunucunun kendi uçlarıyla yazdığı dosyalar burada
+      // yazılamaz: aksi hâlde onay/kapı atlanır. Ad küçük harfe çevrilerek karşılaştırılır
+      // (büyük/küçük harf duyarsız dosya sistemlerinde Session.json = session.json).
+      const STRUCTURAL = new Set(['session.json', 'incidents.json', 'incident-record.json', 'siem-events.json', 'approvals.json', 'ingest-log.json', 'evidence-bundle.json']);
+      const MANAGED = new Set([
+        ...STRUCTURAL,
+        'go-live.json', 'gap-analysis.json', 'scenario-results.json', 'coverage-matrix.json', 'agent-activation.json',
+        'autonomy-grant.json', 'business-service-catalogue.json', 'ict-inventory.json', 'impact-tolerances.json',
+        'risk-appetite.json', 'sla-overrides.json', 'orl-mapping.json', 'institution-profile.json', 'jurisdiction.json',
+        'license-activation.json', 'register-of-information.json', 'notification-receipt.json', 'manifest.json',
+      ]);
+      if (!artifact) return sendJson(res, 404, { ok: false, error: 'artefakt adı gerekli' });
+      const lower = artifact.toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_.-]*\.(json|ya?ml)$/.test(lower) || lower.includes('..')) {
+        return sendJson(res, 400, { ok: false, error: 'geçersiz artefakt adı' });
+      }
+      if (STRUCTURAL.has(lower)) {
         return sendJson(res, 403, { ok: false, error: 'bu dosya artefakt değil; ayrı uçtan yönetilir' });
       }
-      if (method === 'GET' && artifact) {
-        const file = path.join(dir, path.basename(artifact));
-        if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'artefakt yok' });
+      if (method === 'GET') {
+        const file = path.join(dir, artifact);
+        let st;
+        try {
+          st = fs.lstatSync(file);
+        } catch {
+          return sendJson(res, 404, { ok: false, error: 'artefakt yok' });
+        }
+        if (!st.isFile()) return sendJson(res, 404, { ok: false, error: 'artefakt yok' });
         const raw = fs.readFileSync(file, 'utf8');
         let value;
         try {
@@ -1519,16 +1546,25 @@ async function api(req, res, urlPathRaw, method) {
         } catch {
           value = raw;
         }
-        return sendJson(res, 200, { ok: true, name: path.basename(artifact), value });
+        return sendJson(res, 200, { ok: true, name: artifact, value });
       }
-      if (method === 'PUT' && artifact) {
+      if (method === 'PUT') {
+        if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+        if (!/^[a-z0-9][a-z0-9_-]*\.json$/.test(artifact)) {
+          return sendJson(res, 400, { ok: false, error: 'artefakt adı küçük harf, rakam, - ve _ ile .json olmalı' });
+        }
+        if (MANAGED.has(artifact)) {
+          return sendJson(res, 403, { ok: false, error: 'bu dosya kendi ucuyla ya da ajanla yönetilir' });
+        }
         const body = await readBody(req);
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           return sendJson(res, 400, { ok: false, error: 'gövde JSON nesnesi olmalı' });
         }
-        writeJson(path.join(dir, path.basename(artifact)), body);
-        return sendJson(res, 200, { ok: true, name: path.basename(artifact), artifacts: listArtifacts(id) });
+        writeJson(path.join(dir, artifact), body);
+        auth.audit(me.user.username, 'artifact_put', `${id}/${artifact}`);
+        return sendJson(res, 200, { ok: true, name: artifact, artifacts: listArtifacts(id) });
       }
+      return sendJson(res, 405, { ok: false, error: 'desteklenmeyen metot' });
     }
 
     if (kind === 'export' && method === 'POST') {
@@ -2103,10 +2139,8 @@ async function testIntegration(item, token) {
   if (token && item.auth_type === 'basic') headers.Authorization = 'Basic ' + Buffer.from(token).toString('base64');
 
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    const r = await fetch(url, { method: 'GET', headers, signal: ctrl.signal, redirect: 'manual' });
-    clearTimeout(timer);
+    // DNS çözümü denetlenir, yönlendirme izlenmez, gövde okunmaz
+    const r = await siemFetch(url, { method: 'GET', headers, timeoutMs: 5000, discardBody: true });
     // 2xx/3xx/401/403 → uç ayakta (kimlik doğrulama ayrı konu)
     if (r.status >= 200 && r.status < 500) {
       return { ok: true, detail: `uç yanıt verdi: HTTP ${r.status}` };
@@ -2163,6 +2197,7 @@ function staticFile(req, res, urlPath) {
 
 // ── sunucu ───────────────────────────────────────────────
 ensureDirs();
+const needsSetup = Boolean(auth.ensureSetupToken());
 
 const server = http.createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -2187,7 +2222,15 @@ const server = http.createServer(async (req, res) => {
 
     return staticFile(req, res, urlPath);
   } catch (e) {
-    return sendJson(res, 400, { ok: false, error: e.message });
+    if (res.headersSent) return res.end();
+    // Kasıtlı (düz Error) iletiler kullanıcıya gider; dosya sistemi ve program hataları
+    // (yol, errno, TypeError vb.) yalnız sunucu günlüğüne yazılır.
+    const internal = !(e instanceof Error) || e.constructor !== Error || e.code || e.errno || e.syscall;
+    if (internal) {
+      console.error('istek hatası:', method, urlPath, e);
+      return sendJson(res, 500, { ok: false, error: 'sunucu hatası' });
+    }
+    return sendJson(res, e.status ?? 400, { ok: false, error: e.message });
   }
 });
 
@@ -2197,6 +2240,10 @@ server.listen(PORT, HOST, () => {
   console.log(`  dashboard : /dashboard/`);
   console.log(`  api       : /api/state`);
   console.log(`  veri      : ${DATA}`);
+  if (needsSetup) {
+    // anahtarın kendisi günlüğe yazılmaz; dosya 0600
+    console.log(`  kurulum   : ilk yönetici için anahtar ${path.join(DATA, 'bootstrap-token')} dosyasında`);
+  }
 });
 
 const schedTimer = setInterval(() => {

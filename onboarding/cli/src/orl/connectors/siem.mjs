@@ -3,40 +3,29 @@
 //
 // SIEM konnektörü — gerçek olay çekme (test değil).
 // Desteklenen ürünler: splunk, elastic, sentinel, qradar, generic.
-// Tümü bağımlılıksız `fetch` ile çalışır; yanıt boyutu ve süre sınırlıdır.
+// İstekler netguard.safeFetch ile gider: DNS çözümü denetlenir, yönlendirme izlenmez,
+// yanıt boyutu ve süre sınırlıdır.
+
+import { safeFetch, isBlockedHostname, BLOCKED_MESSAGE } from '../netguard.mjs';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 
 export const SIEM_VENDORS = ['splunk', 'elastic', 'sentinel', 'qradar', 'generic'];
 
+/** Test/mock: yerel sahte SIEM döngü adresinde çalıştığında açıkça izin verilir. */
+function allowLoopback() {
+  return process.env.DORA_ALLOW_LOOPBACK_SIEM === '1';
+}
+
 /**
  * Sunucunun kendi ağına (döngü), bağlantı-yerel veya bulut meta veri adresine istek
  * asla meşru değildir; SSRF'i engellemek için reddedilir. RFC1918 (10.x, 172.16-31,
  * 192.168) BİLİNÇLİ OLARAK serbesttir: kurum içi SIEM genelde bu aralıktadır ve ucu
- * zaten yalnız yönetici yapılandırabilir.
+ * zaten yalnız yönetici yapılandırabilir. Ad çözümü bağlantı anında ayrıca denetlenir.
  */
 export function isBlockedEndpointHost(hostname) {
-  const h = String(hostname ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h) return true;
-  // Test/mock: yerel sahte SIEM döngü adresinde çalıştığında açıkça izin verir.
-  const allowLoopback = process.env.DORA_ALLOW_LOOPBACK_SIEM === '1';
-  const loop = h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\./.test(h);
-  if (loop) return allowLoopback ? false : true;
-  // Bulut meta veri ve "belirtilmemiş" adresler hiçbir koşulda istenmez.
-  if (['metadata.google.internal', 'metadata', '0.0.0.0', '::'].includes(h)) return true;
-  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const a = Number(v4[1]);
-    const b = Number(v4[2]);
-    if (a === 169 && b === 254) return true;   // bağlantı-yerel + bulut meta veri
-    return false;
-  }
-  if (h.includes(':')) {
-    if (/^fe[89ab]/i.test(h)) return true;      // link-local fe80::/10
-    return false;
-  }
-  return false;
+  return isBlockedHostname(hostname, { allowLoopback: allowLoopback() });
 }
 
 function assertEndpoint(endpoint) {
@@ -48,18 +37,13 @@ function assertEndpoint(endpoint) {
   }
   if (!/^https?:$/.test(u.protocol)) throw new Error('yalnız http/https desteklenir');
   // bulut meta veri / döngü / bağlantı-yerel uç: kimlik bilgisi sızdırma ve SSRF riski
-  if (isBlockedEndpointHost(u.hostname)) {
-    throw new Error('yerel/bağlantı-yerel adrese istek yasak');
-  }
+  if (isBlockedEndpointHost(u.hostname)) throw new Error(BLOCKED_MESSAGE);
   return u;
 }
 
-async function limitedText(res) {
-  const len = Number(res.headers.get('content-length') ?? 0);
-  if (len && len > MAX_BYTES) throw new Error(`yanıt çok büyük: ${len} bayt (sınır 5 MB)`);
-  const text = await res.text();
-  if (text.length > MAX_BYTES) throw new Error('yanıt 5 MB sınırını aştı');
-  return text;
+/** SIEM isteği: SSRF korumalı, 15 sn, 5 MB. */
+export function siemFetch(url, init = {}) {
+  return safeFetch(url, { timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES, allowLoopback: allowLoopback(), ...init });
 }
 
 function joinUrl(endpoint, suffix) {
@@ -128,20 +112,13 @@ function authHeaders(vendor, token) {
 }
 
 async function postJson(url, body, headers) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) throw new Error(`SIEM yanıtı: HTTP ${res.status}`);
-    return await limitedText(res);
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await siemFetch(url, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`SIEM yanıtı: HTTP ${res.status}`);
+  return res.text();
 }
 
 /**
@@ -165,21 +142,13 @@ export async function fetchSiemEvents(cfg, { limit = 100, sinceMinutes = 1440, q
       earliest_time: `-${since}h`,
       latest_time: 'now',
     });
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-    let text;
-    try {
-      const res = await fetch(joinUrl(endpoint, '/services/search/jobs/export'), {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
-        body,
-        signal: ctrl.signal,
-      });
-      if (!res.ok) throw new Error(`Splunk yanıtı: HTTP ${res.status}`);
-      text = await limitedText(res);
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await siemFetch(joinUrl(endpoint, '/services/search/jobs/export'), {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    if (!res.ok) throw new Error(`Splunk yanıtı: HTTP ${res.status}`);
+    const text = await res.text();
     rawEvents = text
       .split('\n')
       .filter((l) => l.trim())
@@ -223,30 +192,18 @@ export async function fetchSiemEvents(cfg, { limit = 100, sinceMinutes = 1440, q
   } else if (vendor === 'qradar') {
     const u = new URL(joinUrl(endpoint, '/api/ariel/searches'));
     if (query) u.searchParams.set('query_expression', query);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-    try {
-      const res = await fetch(u.toString(), { headers: { ...headers, accept: 'application/json' }, signal: ctrl.signal });
-      if (!res.ok) throw new Error(`QRadar yanıtı: HTTP ${res.status}`);
-      const doc = JSON.parse(await limitedText(res));
-      rawEvents = doc.events ?? doc.flows ?? [];
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await siemFetch(u, { headers: { ...headers, accept: 'application/json' } });
+    if (!res.ok) throw new Error(`QRadar yanıtı: HTTP ${res.status}`);
+    const doc = JSON.parse(await res.text());
+    rawEvents = doc.events ?? doc.flows ?? [];
   } else {
     const u = new URL(endpoint);
     u.searchParams.set('limit', String(n));
     if (query) u.searchParams.set('q', query);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-    try {
-      const res = await fetch(u.toString(), { headers: { ...headers, accept: 'application/json' }, signal: ctrl.signal });
-      if (!res.ok) throw new Error(`SIEM yanıtı: HTTP ${res.status}`);
-      const doc = JSON.parse(await limitedText(res));
-      rawEvents = Array.isArray(doc) ? doc : (doc.events ?? doc.data ?? doc.items ?? []);
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await siemFetch(u, { headers: { ...headers, accept: 'application/json' } });
+    if (!res.ok) throw new Error(`SIEM yanıtı: HTTP ${res.status}`);
+    const doc = JSON.parse(await res.text());
+    rawEvents = Array.isArray(doc) ? doc : (doc.events ?? doc.data ?? doc.items ?? []);
   }
 
   const sliced = rawEvents.slice(0, n);
