@@ -29,5 +29,5 @@ hukukçu incelemesi gerekir.
 
 1. [`DOLDURULACAK-ALANLAR.md`](DOLDURULACAK-ALANLAR.md) listesindeki kimlik/fiyat/SaaS alanlarını doldur
 2. Hukukçuya ver: AGPL-SAAS-UYUM + DPA + aydınlatma + ticari lisans
-3. Nihai fiyatı `pricing.md` §3'ten seç, `LICENSE-COMMERCIAL.md` §2 ile eşitle
+3. Fiyatı depo dışındaki belgeden teklife yaz
 4. Silme ve geri yükleme adımlarını bir test kurulumunda **çalıştır** ve tarihini kaydet

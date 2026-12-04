@@ -24,16 +24,18 @@ Lisans **münhasır değildir**; Lisans Veren aynı paketi başkalarına da lisa
 
 ## 2. Lisans katmanları
 
-| Katman | İçerik | Yıllık ücret (öneri) |
-|---|---|---|
-| **Starter** | Sözlük, 4 zorunlu ajan, 5 temel süreç, topluluk desteği | **15.000 €** |
-| **Professional** | Tüm ajanlar + 24 süreç + 36 kontrol + entegrasyon şablonları | **45.000 €** |
-| **Enterprise** | Tam paket + TLPT/CTPP + öncelikli destek + yol haritası etkisi | **110.000 €** |
-| **Public Sector** | Kamu uyarlaması + yerel mevzuat eşlemesi + kapalı ağ kurulumu | **28.000 €** |
+| Katman | İçerik |
+|---|---|
+| **Starter** | Sözlük, 4 zorunlu ajan, 5 temel süreç, topluluk desteği |
+| **Professional** | Tüm ajanlar + 24 süreç + 36 kontrol + entegrasyon şablonları |
+| **Enterprise** | Tam paket + TLPT/CTPP + öncelikli destek + yol haritası etkisi |
+| **Public Sector** | Kamu uyarlaması + yerel mevzuat eşlemesi + kapalı ağ kurulumu |
+
+Ücretler teklifle belirlenir.
 
 Ölçek kriteri: **kurum başına**, tier ekseni (tier1/2/3). Süreç kapsamı paket içindedir;
 yarım çerçeve denetimde işe yaramaz.
-Pilot dönemi: ilk iki pilot için **%50 indirimli**, `pilots/pilot-agreement-template.md` ile.
+Pilot koşulları `pilots/pilot-agreement-template.md` ile ayrıca kararlaştırılır.
 
 ## 3. Lisans anahtarı ve modül erişimi
 

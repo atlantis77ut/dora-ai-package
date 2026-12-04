@@ -353,21 +353,12 @@ süresi dolmuş                            → çıkış 3, "lisans süresi dolm
 
 | Dosya | Ne | Durum |
 |---|---|---|
-| `docs/pricing.md` | Fiyat çerçevesi: 3 fiyat ekseni, değer çapası tablosu, katman aralıkları (Starter 12-18k, Professional 35-55k, Enterprise 80-140k, Public 20-35k EUR/yıl), indirim/kanal politikası, 3 yıllık örnek hesap, karar için 5 soru | **öneri** — fiyatlar senin kararın |
 | `CLA.md` | Bireysel + kurumsal CLA: telif lisansı, patent lisansı, beyanlar, garanti reddi, yürürlük | şablon, hukuk incelemesi gerekli |
 | `CHANGELOG.md` | 0.2.0: 8 modülün tamamı, değişen/düzeltilen/güvenlik başlıkları, yeni yol haritası | güncel |
 | `README.md` | Hızlı başlangıç yeni CLI'a göre yazıldı (bozuk kod bloğu düzeltildi), özellik listesi + dizin tablosu | güncel |
 | `CONTRIBUTING.md` | CLA bağlantısı `CLA.md`'ye verildi | güncel |
 
-### Fiyat çerçevesinin özü
-
-Fiyat üç eksende okunabilir: kurum ölçeği (tier), aktif ajan sayısı, süreç kapsamı.
-Öneri: **ana eksen tier, ikincil ajan sayısı**; süreç kapsamı paket içinde kalsın (yarım
-çerçeve denetimde işe yaramaz). Değer çapası olarak danışmanlık ve denetim maliyeti
-kullanılıyor: 60.000 EUR/yıl lisans, 300.000 EUR'luk bir kalemi hedefliyorsa savunulabilir.
-
-Karar bekleyen 5 soru `pricing.md` §6'da: hedef segment, kanal, fiyat mimarisi, para birimi,
-marj hedefi. Bunlar netleşmeden `LICENSE-COMMERCIAL.md` içindeki `[ ]` alanları doldurulmamalı.
+Fiyatlandırma belgeleri herkese açık depoda tutulmaz.
 
 ---
 

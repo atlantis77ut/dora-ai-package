@@ -13,7 +13,7 @@ yedek sıklığı, TLS sürümü) zaten dolduruldu; buradakiler yalnız **senin 
 | Konu | Karar | Sonuç |
 |---|---|---|
 | Barındırma modeli | **İkisi de hazırlansın** | `LICENSE-COMMERCIAL.md` §10'a koşullu veri-işleme maddesi eklendi; DPA yalnız SaaS'ta geçerli (başlığında belirtildi) |
-| Katman fiyatları | **Kurucu sayı verecek** | `pricing.md` aralıkları olduğu gibi duruyor; sayılar gelince §2 eşitlenir |
+| Katman fiyatları | **Depo dışında tutulur** | teklifle belirlenir |
 
 ---
 
@@ -29,15 +29,9 @@ yedek sıklığı, TLS sürümü) zaten dolduruldu; buradakiler yalnız **senin 
 
 ## 2. Fiyat ve ticari koşullar
 
-> **Karar:** sayıları kurucu verecek. Aşağıdakiler hazır olduğunda doldurulur.
+Fiyat, ödeme ve indirim koşulları herkese açık depoda tutulmaz.
 
-| Alan | Nerede | Durum |
-|---|---|---|
-| Katman fiyatları (Starter/Professional/Enterprise/Public) | `docs/pricing.md` §3 | aralık öneri olarak yazılı; **tek sayıya indir** |
-| Kurulum hizmeti kapsamı (kaç gün, ne dahil) | `docs/pricing.md` §7 | yazılacak |
-| Ödeme koşulları (peşin / 30 gün / taksit) | `docs/pricing.md` §7 | belirlenecek |
-| İndirim yetki matrisi onayı | `docs/pricing.md` §4 | zaten yazılı, onay yeter |
-| `LICENSE-COMMERCIAL.md` §2 fiyat tablosu | satır 27–32 | `pricing.md` kararlarıyla eşitle |
+---
 
 ## 3. SaaS / barındırma modeli (DPA'yı etkiler)
 

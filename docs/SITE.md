@@ -35,5 +35,5 @@ Yayın: `pages.yml` her push’ta ikisini de üretip `site/` klasörünü yayın
 
 - Landing göreli bağlantı kullanır (`dashboard/index.html`), bu yüzden alan adı değişse de çalışır.
 - Harici font/CDN yok; kapalı ağda da açılır.
-- Alan adı bağlandıktan sonra README ve `docs/SATIS-PAKETI.md` içindeki adresleri güncelle.
+- Alan adı bağlandıktan sonra README içindeki adresleri güncelle.
 - `site/dashboard/` her derlemede silinip yeniden yazılır; elle düzenlenmez.
