@@ -33,6 +33,7 @@ import { generateSecret, otpauthUrl, generateRecoveryCodes } from '../src/orl/to
 import { discover, buildAuthUrl, exchangeCode, fetchJwks, verifyIdToken, makeState, verifyState } from '../src/orl/oidc.mjs';
 import { parseInventoryCsv, INVENTORY_CSV_TEMPLATE } from '../src/orl/csv.mjs';
 import { isHttpsRequest } from '../src/orl/proxy.mjs';
+import { resolveStatic } from '../src/orl/static.mjs';
 import crypto from 'node:crypto';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -80,6 +81,10 @@ function isHttps(req) {
     trustProxy: TRUST_PROXY,
   });
 }
+
+// Statik olarak yalnız bu dizinler sunulur; ADMIN_AREAS yönetici oturumu ister.
+const STATIC_AREAS = ['app', 'dashboard', 'site', 'docs'];
+const ADMIN_AREAS = new Set(['dashboard', 'site', 'docs']);
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -2136,35 +2141,41 @@ function metaCounts() {
 }
 
 // ── statik ───────────────────────────────────────────────
-function staticFile(res, urlPath) {
+function staticFile(req, res, urlPath) {
   if (urlPath === '/') {
     res.writeHead(302, { Location: '/app/' });
     return res.end();
   }
-  const rel = urlPath.replace(/^\/+/, '');
-  let file = path.resolve(ROOT, rel);
-  if (!file.startsWith(ROOT)) {
-    res.writeHead(403);
-    return res.end('yasak');
-  }
-  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-  if (!fs.existsSync(file)) {
+  const found = resolveStatic(ROOT, urlPath, STATIC_AREAS);
+  if (!found) {
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end('<h1>404</h1><p><a href="/app/">uygulamaya dön</a></p>');
   }
-  sendFile(res, file);
+  if (ADMIN_AREAS.has(found.area)) {
+    const me = getUser(req);
+    if (!me || me.user.role !== 'admin') {
+      res.writeHead(302, { Location: '/app/#giris' });
+      return res.end();
+    }
+  }
+  sendFile(res, found.file);
 }
 
 // ── sunucu ───────────────────────────────────────────────
 ensureDirs();
 
 const server = http.createServer(async (req, res) => {
-  const urlPath = decodeURIComponent(new URL(req.url, `http://${HOST}`).pathname);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   // HSTS yalnızca gerçekten HTTPS üzerinden gelen yanıtlarda verilir; ters vekil
   // X-Forwarded-Proto: https gönderiyorsa devreye girer (bkz. isHttps).
   if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   const method = req.method ?? 'GET';
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    return sendJson(res, 400, { ok: false, error: 'geçersiz istek yolu' });
+  }
   try {
     // Sağlık kontrolü: kimlik doğrulaması istemez, yan etkisi yok. systemd/nginx/
     // izleme ve install-tls.mjs doğrulaması buraya bakar (statik sunucuyla aynı yol).
@@ -2174,128 +2185,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (urlPath.startsWith('/api/')) return await api(req, res, urlPath, method);
 
-    // teknik panel ve tanıtım sitesi yalnız yöneticiye
-    const adminArea =
-      urlPath === '/dashboard' || urlPath.startsWith('/dashboard/') ||
-      urlPath === '/site' || urlPath.startsWith('/site/') ||
-      urlPath === '/docs' || urlPath.startsWith('/docs/');
-    if (adminArea) {
-      // CSRF: tarayıcı formundan gelen basit istekler özel başlık taşıyamaz
-  if (method !== 'GET' && method !== 'HEAD' && !req.headers['x-dora-csrf']) {
-    return sendJson(res, 403, { ok: false, error: 'CSRF başlığı yok (X-Dora-CSRF)' });
-  }
-
-  if (urlPath === '/api/auth/oidc/status' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    return sendJson(res, 200, { enabled: Boolean(cfg.enabled && cfg.issuer && cfg.client_id), issuer: cfg.issuer ?? null });
-  }
-
-  if (urlPath === '/api/auth/oidc/start' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    if (!cfg.enabled || !cfg.issuer || !cfg.client_id) {
-      return sendJson(res, 400, { ok: false, error: 'SSO yapılandırılmamış' });
-    }
-    try {
-      const disc = await discover(cfg.issuer);
-      const st = makeState(stateSecret());
-      const url = buildAuthUrl(cfg, { state: st.state, nonce: st.nonce, discovery: disc });
-      res.writeHead(302, {
-        Location: url,
-        'Set-Cookie': `dora_oidc=${encodeURIComponent(st.state)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${isHttps(req) ? '; Secure' : ''}`,
-      });
-      return res.end();
-    } catch (e) {
-      return sendJson(res, 502, { ok: false, error: 'SSO başlatılamadı: ' + e.message });
-    }
-  }
-
-  if (urlPath === '/api/auth/oidc/callback' && method === 'GET') {
-    const cfg = loadSettings().oidc ?? {};
-    const url = new URL(req.url, 'http://localhost');
-    const code = url.searchParams.get('code') ?? '';
-    const state = url.searchParams.get('state') ?? '';
-    const cookieState = parseCookies(req).dora_oidc ?? '';
-    const fail = (msg) => {
-      res.writeHead(302, { Location: '/app/#giris=' + encodeURIComponent(msg) });
-      return res.end();
-    };
-    if (!cfg.enabled || !cfg.issuer) return fail('SSO kapalı');
-    if (!code || !state || state !== cookieState) return fail('durum doğrulanamadı');
-    try {
-      const disc = await discover(cfg.issuer);
-      const tokenCfg = { ...cfg, token_endpoint: disc.token_endpoint, jwks_uri: disc.jwks_uri };
-      const st = verifyState(stateSecret(), state);
-      if (!st) return fail('durum süresi dolmuş');
-      const tok = await exchangeCode(tokenCfg, code);
-      const jwks = await fetchJwks(tokenCfg);
-      const v = verifyIdToken(tok.id_token, jwks, {
-        issuer: cfg.issuer,
-        clientId: cfg.client_id,
-        nonce: st.nonce,
-      });
-      if (!v.valid) return fail('kimlik doğrulanamadı: ' + v.reason);
-      const claims = v.claims;
-      const email = String(claims.email ?? '').toLowerCase();
-      const list = auth.users();
-      let user = list.find((u) => u.username.toLowerCase() === email || u.username === claims.sub);
-      if (!user && cfg.auto_provision) {
-        const created = auth.createUser({
-          username: email || String(claims.sub).slice(0, 40),
-          password: crypto.randomBytes(24).toString('base64url'),
-          name: claims.name ?? email,
-          role: 'user',
-        });
-        if (!created.ok) return fail('kullanıcı oluşturulamadı');
-        user = created.user;
-      }
-      if (!user) return fail('bu hesap için yetki tanımlı değil');
-      const hours = Number(loadSettings().session_hours) || 8;
-      // SSO kullanıcısının parolası yok; doğrudan oturum token'ı üret
-      const token = auth.refresh(user, hours);
-      auth.audit(user.username, 'login_sso', cfg.issuer);
-      setCookie(res, req, token, hours * 3600);
-      res.writeHead(302, { Location: '/app/#genel' });
-      return res.end();
-    } catch (e) {
-      return fail('SSO hatası: ' + e.message);
-    }
-  }
-
-  if (urlPath === '/api/auth/reset' && method === 'POST') {
-    const body = await readBody(req);
-    const r = resets.consume(body.token);
-    if (!r.ok) {
-      auth.audit('-', 'reset_failed');
-      return sendJson(res, 400, { ok: false, error: r.error });
-    }
-    const upd = auth.updateUser(r.uid, { password: body.password });
-    if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
-    auth.audit(upd.user.username, 'reset_completed', 'tek kullanımlık bağlantı');
-    return sendJson(res, 200, { ok: true, username: upd.user.username });
-  }
-
-  if (urlPath === '/api/auth/2fa/verify' && method === 'POST') {
-    const body = await readBody(req);
-    if (throttled('otp:' + String(body.challenge ?? '').slice(0, 16))) {
-      return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — 1 dakika sonra tekrar deneyin' });
-    }
-    const hours = Number(loadSettings().session_hours) || 8;
-    const r = auth.verifyOtp(String(body.challenge ?? ''), body.code, hours);
-    if (!r.ok) {
-      recordFailure('otp:' + String(body.challenge ?? '').slice(0, 16));
-      return sendJson(res, 401, { ok: false, error: r.error });
-    }
-    setCookie(res, req, r.token, hours * 3600);
-    return sendJson(res, 200, { ok: true, user: r.user });
-  }
-
-  const me = getUser(req);
-      if (!me || me.user.role !== 'admin') {
-        res.writeHead(302, { Location: '/app/#giris' });
-        return res.end();
-      }
-    }
-    return staticFile(res, urlPath);
+    return staticFile(req, res, urlPath);
   } catch (e) {
     return sendJson(res, 400, { ok: false, error: e.message });
   }

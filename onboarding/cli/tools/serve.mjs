@@ -19,6 +19,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { resolveStatic } from '../src/orl/static.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -108,18 +109,13 @@ const server = http.createServer((req, res) => {
     return send(res, 200, landing(), { 'Content-Type': 'text/html; charset=utf-8' });
   }
 
-  // yol güvenliği: kök dışına çıkışı engelle
-  const rel = urlPath.replace(/^\/+/, '');
-  let file = path.resolve(ROOT, rel);
-  if (!file.startsWith(ROOT)) return send(res, 403, 'yasak');
-
-  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
-    file = path.join(file, 'index.html');
-  }
-  if (!fs.existsSync(file)) {
+  // yalnız yayın dizinleri sunulur
+  const found = resolveStatic(ROOT, urlPath, ['dashboard', 'site']);
+  if (!found) {
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(`<h1>404</h1><p>${rel}</p><p><a href="/">ana sayfa</a></p>`);
+    return res.end('<h1>404</h1><p><a href="/">ana sayfa</a></p>');
   }
+  const { file } = found;
 
   const ext = path.extname(file).toLowerCase();
   const body = fs.readFileSync(file);
