@@ -119,12 +119,19 @@ export async function sendMail(cfg, msg, { timeoutMs = 15000 } = {}) {
       session.write('STARTTLS');
       r = await session.reply(timeoutMs);
       if (r.code !== 220) throw new Error('STARTTLS reddedildi: ' + r.text);
-      const secured = tls.connect({ socket, servername: cfg.host, rejectUnauthorized: cfg.allowSelfSigned ? false : true });
+      const tlsSocket = tls.connect({ socket, servername: cfg.host, rejectUnauthorized: cfg.allowSelfSigned ? false : true });
       await new Promise((resolve, reject) => {
-        secured.once('secureConnect', resolve);
-        secured.once('error', reject);
+        const timer = setTimeout(() => reject(new Error('STARTTLS el sıkışması zaman aşımı')), timeoutMs);
+        tlsSocket.once('secureConnect', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        tlsSocket.once('error', (e) => {
+          clearTimeout(timer);
+          reject(e);
+        });
       });
-      session.socket = secured;
+      session.socket = tlsSocket;
       session.buf = '';
       session.socket.setEncoding('utf8');
       session.socket.on('data', (chunk) => {

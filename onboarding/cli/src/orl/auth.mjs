@@ -76,9 +76,16 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     }
   }
 
-  function saveUsers(list) {
+  /** Yarım yazılmış dosya kalmasın (disk dolu/çökme): geçici dosya + yeniden adlandırma. */
+  function writeAtomic(file, text) {
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(USERS, JSON.stringify(list, null, 2) + '\n', { mode: 0o600 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+
+  function saveUsers(list) {
+    writeAtomic(USERS, JSON.stringify(list, null, 2) + '\n');
   }
 
   function publicUser(u) {
@@ -122,9 +129,11 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     const now = Date.now();
     const next = {};
     for (const [sid, exp] of Object.entries(revoked())) if (exp > now) next[sid] = exp;
-    next[session.sid] = Number(session.exp) || now + SESSION_ABSOLUTE_MAX_MS;
+    // yenileme aynı sid ile daha geç exp üretebilir; iptal mutlak sınıra kadar sürer
+    const at = Number(session.at);
+    next[session.sid] = Number.isFinite(at) ? at + SESSION_ABSOLUTE_MAX_MS : now + SESSION_ABSOLUTE_MAX_MS;
     revokedCache = next;
-    fs.writeFileSync(REVOKED, JSON.stringify(next) + '\n', { mode: 0o600 });
+    writeAtomic(REVOKED, JSON.stringify(next) + '\n');
   }
 
   // ── imzalı belirteçler ─────────────────────────────────
@@ -298,7 +307,11 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     if (u) return { ok: true, user: publicUser(u) };
 
     const mail = String(email ?? '').trim().toLowerCase();
-    if (mail && (emailVerified === true || trustEmail === true)) {
+    // e-posta yalnız düz bir adresse ve doğrulanmışsa (ya da IdP iddia göndermiyor ve yönetici güveniyorsa)
+    // kullanılır; boşluk/CRLF içeren değer kullanıcı adına ve e-posta başlıklarına girmez
+    const mailTrusted = /^[^\s<>"'(),;:\\]+@[^\s<>"'(),;:\\]+$/.test(mail) &&
+      (emailVerified === true || (trustEmail === true && emailVerified === undefined));
+    if (mailTrusted) {
       u = list.find((x) => x.username.toLowerCase() === mail);
       if (u) {
         if (u.oidc_sub) return { ok: false, error: 'bu hesap başka bir SSO kimliğine bağlı' };
@@ -310,7 +323,7 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
       }
     }
     if (!autoProvision) return { ok: false, error: 'bu hesap için yetki tanımlı değil' };
-    const username = (mail && (emailVerified === true || trustEmail === true) ? mail : 'sso-' + crypto.createHash('sha256').update(issuer + '\n' + subject).digest('hex').slice(0, 16)).slice(0, 40);
+    const username = (mailTrusted ? mail : 'sso-' + crypto.createHash('sha256').update(issuer + '\n' + subject).digest('hex').slice(0, 16)).slice(0, 40);
     if (list.some((x) => x.username.toLowerCase() === username.toLowerCase())) {
       return { ok: false, error: 'kullanıcı adı çakışıyor' };
     }

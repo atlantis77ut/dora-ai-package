@@ -68,7 +68,7 @@ async function api(path, options = {}) {
   } catch {
     /* boş */
   }
-  if (res.status === 401) {
+  if (res.status === 401 && !['/api/auth/login', '/api/auth/2fa/verify', '/api/auth/bootstrap'].includes(path)) {
     if (state.user) toast('Oturum sona erdi, yeniden giriş yapın', 'bad');
     state.user = null;
     state.role = null;

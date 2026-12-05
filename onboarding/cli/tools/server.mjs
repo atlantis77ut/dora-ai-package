@@ -257,6 +257,13 @@ function publicSettings() {
 }
 
 // ── oturumlar ────────────────────────────────────────────
+/** İstemciye giden oturum: lisans anahtarı çıkarılır (yalnız sunucu doğrular). */
+function publicSession(s) {
+  if (!s?.license || typeof s.license !== 'object' || !('token' in s.license)) return s;
+  const { token: _omit, ...license } = s.license;
+  return { ...s, license: { ...license, token_set: true } };
+}
+
 function listSessions() {
   if (!fs.existsSync(SESSIONS)) return [];
   return fs
@@ -267,7 +274,7 @@ function listSessions() {
       const s = readJson(file, null);
       if (!s) return null;
       const artifacts = fs.readdirSync(path.join(SESSIONS, d.name)).filter((f) => /\.(json|yaml|yml)$/i.test(f));
-      return { ...s, artifacts: artifacts.length };
+      return { ...publicSession(s), artifacts: artifacts.length };
     })
     .filter(Boolean)
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -919,7 +926,8 @@ async function api(req, res, urlPathRaw, method) {
         iss: String(c.iss ?? cfg.issuer),
         sub: c.sub,
         email: c.email,
-        emailVerified: c.email_verified === true || c.email_verified === 'true',
+        // üç durum: true / false / gönderilmedi (undefined) — trust_email yalnız sonuncusunda geçerli
+        emailVerified: c.email_verified === true || c.email_verified === 'true' ? true : c.email_verified === undefined ? undefined : false,
         trustEmail: Boolean(cfg.trust_email),
         autoProvision: Boolean(cfg.auto_provision),
         name: c.name,
@@ -1001,6 +1009,9 @@ async function api(req, res, urlPathRaw, method) {
   if (urlPath === '/api/auth/password' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
+    if (typeof body.password !== 'string' || body.password.length < MIN_PASSWORD) {
+      return sendJson(res, 400, { ok: false, error: `yeni parola en az ${MIN_PASSWORD} karakter` });
+    }
     if (!recheckPassword(body.current, 'mevcut parola hatalı')) return;
     const upd = auth.updateUser(me.user.id, { password: body.password });
     if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
@@ -1509,7 +1520,7 @@ async function api(req, res, urlPathRaw, method) {
 
     if (!kind && method === 'GET') {
       const session = readJson(path.join(dir, 'session.json'), {});
-      return sendJson(res, 200, { session, artifacts: listArtifacts(id) });
+      return sendJson(res, 200, { session: publicSession(session), artifacts: listArtifacts(id) });
     }
 
     if (kind === 'artifacts') {

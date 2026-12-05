@@ -173,7 +173,10 @@ function bundleData(dir, f) {
 
 export function buildBundle({ dir, session, outFile, keyFile, extraFiles = [] }) {
   // lstat: sembolik bağlantı izlenmez (oturum dizini dışındaki bir dosya pakete girmesin)
-  const files = fs.readdirSync(dir).filter((f) => fs.lstatSync(path.join(dir, f)).isFile()).sort();
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => !/\.zip$/i.test(f) && fs.lstatSync(path.join(dir, f)).isFile())
+    .sort();
   const entries = [];
   for (const f of files) {
     const data = bundleData(dir, f);

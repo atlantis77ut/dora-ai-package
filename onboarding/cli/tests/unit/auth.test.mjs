@@ -207,3 +207,22 @@ test('auth: son yönetici silinemez', () => {
   const r = store.removeUser(b.user.id);
   assert.equal(r.ok, false);
 });
+
+test('auth: trust_email açıkça doğrulanmamış e-postaya ve CRLF içeren adrese güvenmez', () => {
+  const store = createAuthStore(tmp());
+  store.bootstrap({ username: 'admin@ornek.local', password: 'Yonetici123' });
+  const base = { iss: 'https://idp', sub: 's-1', email: 'admin@ornek.local', trustEmail: true };
+  assert.equal(store.linkSso({ ...base, emailVerified: false }).ok, false);
+  const crlf = store.linkSso({ iss: 'https://idp', sub: 's-9', email: 'a@b.c\r\nBcc: x@y.z', emailVerified: true, autoProvision: true });
+  assert.match(crlf.user.username, /^sso-/);
+});
+
+test('auth: çıkış iptali yenilenmiş kopyaları da kapsar', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  const s1 = store.verify(b.token);
+  const refreshed = store.refresh(s1, 168);
+  store.revoke(s1);
+  assert.equal(store.verify(b.token), null);
+  assert.equal(store.verify(refreshed), null, 'aynı sid ile yenilenmiş çerez de geçersiz');
+});
