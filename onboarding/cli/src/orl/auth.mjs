@@ -3,18 +3,28 @@
 //
 // Kimlik doğrulama ve yetkilendirme.
 // - Parola: scrypt (node:crypto), kullanıcı başına rastgele tuz
-// - Oturum: HMAC ile imzalı çerez (durumsuz), 8 saat
+// - Oturum: HMAC ile imzalı çerez; her oturumun kimliği (sid) ve ilk giriş anı (at) var.
+//   Çıkışta sid iptal listesine yazılır; yenileme ilk girişten 7 günü aşamaz.
 // - Roller: admin (teknik her şey) · user (iş arayüzü, teknik detay yok)
-// - İlk kurulum: kullanıcı yoksa /api/auth/bootstrap ile yönetici oluşturulur
+// - İlk kurulum: kullanıcı yoksa /api/auth/bootstrap ile yönetici oluşturulur; sunucu
+//   bunun için tek kullanımlık bir kurulum anahtarı ister (requireSetupToken).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { verifyTotp, hashCode } from './totp.mjs';
+import { matchTotpStep, hashCode } from './totp.mjs';
 
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 const SESSION_TTL_S = 8 * 3600;
+/** Yenilemeyle uzatılsa da bir oturum ilk girişten bu süreyi aşamaz. */
+export const SESSION_ABSOLUTE_MAX_MS = 7 * 24 * 3600 * 1000;
+const OTP_CHALLENGE_MS = 5 * 60 * 1000;
+const DEVICE_TTL_MS = 30 * 24 * 3600 * 1000;
+export const MIN_PASSWORD = 8;
 export const COOKIE = 'dora_session';
+
+// Bilinmeyen kullanıcı adında da aynı scrypt maliyeti ödensin (kullanıcı adı zamanlamayla sızmasın).
+const DUMMY = hashPassword('dummy-password-for-timing', '00000000000000000000000000000000');
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(String(password), salt, 32, SCRYPT).toString('hex');
@@ -30,10 +40,25 @@ export function verifyPassword(password, salt, hash) {
   }
 }
 
-export function createAuthStore(dataDir) {
+/** Denetim kaydı alanı: satır/sekme kaydırma ve kontrol karakterleri temizlenir. */
+export function auditField(v, max = 300) {
+  return String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+    .slice(0, max);
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a ?? ''));
+  const y = Buffer.from(String(b ?? ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
   const USERS = path.join(dataDir, 'users.json');
   const SECRET = path.join(dataDir, 'secret.key');
   const AUDIT = path.join(dataDir, 'audit.log');
+  const REVOKED = path.join(dataDir, 'revoked-sessions.json');
+  const SETUP = path.join(dataDir, 'bootstrap-token');
 
   fs.mkdirSync(dataDir, { recursive: true });
 
@@ -52,9 +77,32 @@ export function createAuthStore(dataDir) {
     }
   }
 
-  function saveUsers(list) {
+  /** Yarım yazılmış dosya kalmasın (disk dolu/çökme): geçici dosya + yeniden adlandırma. */
+  function writeAtomic(file, text) {
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(USERS, JSON.stringify(list, null, 2) + '\n', { mode: 0o600 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    // Windows: hedefi açık tutan bir süreç (virüs tarayıcı, yedekleme) rename'i kısa süre engelleyebilir
+    for (let i = 0; ; i++) {
+      try {
+        fs.renameSync(tmp, file);
+        return;
+      } catch (e) {
+        if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e?.code)) {
+          try {
+            fs.unlinkSync(tmp);
+          } catch {
+            /* yok */
+          }
+          throw e;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (i + 1));
+      }
+    }
+  }
+
+  function saveUsers(list) {
+    writeAtomic(USERS, JSON.stringify(list, null, 2) + '\n');
   }
 
   function publicUser(u) {
@@ -66,11 +114,12 @@ export function createAuthStore(dataDir) {
       created_at: u.created_at,
       last_login: u.last_login ?? null,
       totp_enabled: Boolean(u.totp_enabled),
+      sso_linked: Boolean(u.oidc_sub),
     };
   }
 
   function audit(user, action, target = '') {
-    const line = `${new Date().toISOString()}\t${user ?? '-'}\t${action}\t${target}\n`;
+    const line = `${new Date().toISOString()}\t${auditField(user ?? '-', 80)}\t${auditField(action, 60)}\t${auditField(target)}\n`;
     try {
       fs.mkdirSync(dataDir, { recursive: true });
       fs.appendFileSync(AUDIT, line, { mode: 0o600 });
@@ -79,55 +128,171 @@ export function createAuthStore(dataDir) {
     }
   }
 
+  // ── iptal edilen oturumlar (çıkış) ─────────────────────
+  let revokedCache = null;
+  function revoked() {
+    if (!revokedCache) {
+      try {
+        revokedCache = JSON.parse(fs.readFileSync(REVOKED, 'utf8'));
+      } catch {
+        revokedCache = {};
+      }
+    }
+    return revokedCache;
+  }
+
+  function revoke(session) {
+    if (!session?.sid) return;
+    const now = Date.now();
+    const next = {};
+    for (const [sid, exp] of Object.entries(revoked())) if (exp > now) next[sid] = exp;
+    // yenileme aynı sid ile daha geç exp üretebilir; iptal mutlak sınıra kadar sürer
+    const at = Number(session.at);
+    next[session.sid] = Number.isFinite(at) ? at + SESSION_ABSOLUTE_MAX_MS : now + SESSION_ABSOLUTE_MAX_MS;
+    revokedCache = next;
+    writeAtomic(REVOKED, JSON.stringify(next) + '\n');
+  }
+
+  // ── imzalı belirteçler ─────────────────────────────────
   function sign(payload) {
     const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
     const sig = crypto.createHmac('sha256', secret()).update(body).digest('base64url');
     return `${body}.${sig}`;
   }
 
-  function verify(token) {
-    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-    const [body, sig] = token.split('.');
-    const expect = crypto.createHmac('sha256', secret()).update(body).digest('base64url');
-    if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+  /** İmzayı doğrular ve yükü döner; süre/sahne kontrolü çağırana kalır. */
+  function unsign(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+    const expect = crypto.createHmac('sha256', secret()).update(parts[0]).digest('base64url');
+    if (!safeEqual(parts[1], expect)) return null;
     try {
-      const p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-      if (!p.exp || p.exp < Date.now()) return null;
-      const u = users().find((x) => x.id === p.uid);
-      if (!u) return null;
-      // parola değiştiyse eski oturum geçersiz
-      if (p.pv !== u.hash.slice(0, 8)) return null;
-      return { ...p, user: publicUser(u) };
+      const p = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+      return p && typeof p === 'object' ? p : null;
     } catch {
       return null;
     }
   }
 
+  /** via: 'sso' — oturum SSO ile açıldı (yenilemede korunur). */
+  function sessionToken(u, { hours = 8, sid = crypto.randomBytes(16).toString('base64url'), at = Date.now(), via } = {}) {
+    const ttl = Math.max(1, Math.min(168, Number(hours) || 8)) * 3600 * 1000;
+    const exp = Math.min(Date.now() + ttl, at + SESSION_ABSOLUTE_MAX_MS);
+    return sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), sid, at, exp, ...(via === 'sso' ? { via: 'sso' } : {}) });
+  }
+
+  /**
+   * Bilinen cihaz: parolası doğru girilmiş tarayıcıya verilen imzalı çerez (30 gün). Kullanıcı
+   * başına kilit bu cihazları etkilemez; saldırgan bilinen bir adı kilitleyerek gerçek kullanıcıyı
+   * dışarıda bırakamaz. Oturum değildir (verify `stage` taşıyan belirteci reddeder). Parola
+   * değişince geçersizleşir (eski parolayla alınmış çerez yeni parolanın denenmesinde muaf kalmasın).
+   */
+  function deviceToken(uid) {
+    const u = users().find((x) => x.id === uid);
+    if (!u) return null;
+    return sign({ uid, stage: 'device', pv: u.hash.slice(0, 8), exp: Date.now() + DEVICE_TTL_MS });
+  }
+
+  function knownDevice(token, username) {
+    const p = unsign(String(token ?? ''));
+    if (!p || p.stage !== 'device' || !(p.exp >= Date.now())) return false;
+    const u = users().find((x) => x.id === p.uid);
+    return Boolean(u && p.pv === u.hash.slice(0, 8) && u.username.toLowerCase() === String(username ?? '').toLowerCase());
+  }
+
+  function verify(token) {
+    const p = unsign(token);
+    if (!p || p.stage) return null;
+    // sid/at taşımayan (eski biçim) oturumlar kabul edilmez: bir kez yeniden giriş gerekir
+    if (typeof p.sid !== 'string' || !Number.isFinite(p.at) || !Number.isFinite(p.exp)) return null;
+    const now = Date.now();
+    if (p.exp < now || p.at + SESSION_ABSOLUTE_MAX_MS < now) return null;
+    if (revoked()[p.sid]) return null;
+    const u = users().find((x) => x.id === p.uid);
+    if (!u) return null;
+    // parola değiştiyse eski oturum geçersiz
+    if (p.pv !== u.hash.slice(0, 8)) return null;
+    return { ...p, user: publicUser(u) };
+  }
+
+  /** Parola doğrulaması (yan etkisiz: last_login veya giriş kaydı yazmaz). */
+  function checkPassword(uid, password) {
+    const u = users().find((x) => x.id === uid);
+    if (!u) {
+      verifyPassword(password, DUMMY.salt, DUMMY.hash);
+      return false;
+    }
+    return verifyPassword(password, u.salt, u.hash);
+  }
+
+  // ── iki adımlı giriş meydan okuması ────────────────────
+  const usedChallenges = new Map(); // jti → exp (tek kullanımlık)
+
+  function otpChallenge(uid, via) {
+    return sign({ uid, stage: 'otp', jti: crypto.randomBytes(12).toString('base64url'), exp: Date.now() + OTP_CHALLENGE_MS, ...(via === 'sso' ? { via: 'sso' } : {}) });
+  }
+
+  /** Meydan okuma imzalı ve süresi geçerliyse kullanıcı kimliğini döner (tüketmez). */
+  function challengeUser(token) {
+    const p = unsign(String(token ?? ''));
+    if (!p || p.stage !== 'otp' || !p.jti || !(p.exp >= Date.now()) || usedChallenges.has(p.jti)) return null;
+    return p.uid;
+  }
+
   function login(username, password, hours = 8) {
     const list = users();
     const u = list.find((x) => x.username.toLowerCase() === String(username ?? '').toLowerCase());
-    if (!u) return { ok: false, error: 'kullanıcı adı veya parola hatalı' };
+    if (!u) {
+      verifyPassword(password, DUMMY.salt, DUMMY.hash);
+      return { ok: false, error: 'kullanıcı adı veya parola hatalı' };
+    }
     if (!verifyPassword(password, u.salt, u.hash)) return { ok: false, error: 'kullanıcı adı veya parola hatalı' };
     if (u.totp_enabled) {
-      const challenge = sign({ uid: u.id, stage: 'otp', exp: Date.now() + 5 * 60 * 1000 });
-      return { ok: true, otpRequired: true, challenge, user: publicUser(u) };
+      return { ok: true, otpRequired: true, challenge: otpChallenge(u.id), user: publicUser(u) };
     }
     u.last_login = new Date().toISOString();
     saveUsers(list);
-    const ttl = Math.max(1, Math.min(168, Number(hours) || 8)) * 3600 * 1000;
-    const token = sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), exp: Date.now() + ttl });
     audit(u.username, 'login');
-    return { ok: true, token, user: publicUser(u) };
+    return { ok: true, token: sessionToken(u, { hours }), user: publicUser(u) };
   }
 
-  function bootstrap({ username, password, name }) {
+  // ── ilk kurulum ────────────────────────────────────────
+  /** Kullanıcı yoksa kurulum anahtarını (yoksa üretip) döner; varsa null. */
+  function ensureSetupToken() {
+    if (users().length) {
+      try {
+        fs.unlinkSync(SETUP);
+      } catch {
+        /* yok */
+      }
+      return null;
+    }
+    if (!fs.existsSync(SETUP)) {
+      fs.writeFileSync(SETUP, crypto.randomBytes(18).toString('base64url') + '\n', { mode: 0o600 });
+    }
+    return fs.readFileSync(SETUP, 'utf8').trim();
+  }
+
+  function bootstrap({ username, password, name, setup_token: setupToken }) {
     if (users().length) return { ok: false, error: 'kurulum zaten yapılmış' };
-    if (!username || String(password ?? '').length < 8) {
-      return { ok: false, error: 'kullanıcı adı ve en az 8 karakterli parola gerekli' };
+    if (requireSetupToken) {
+      let expected = '';
+      try {
+        expected = fs.readFileSync(SETUP, 'utf8').trim();
+      } catch {
+        return { ok: false, error: 'kurulum anahtarı yok — sunucuyu yeniden başlatın' };
+      }
+      if (!expected || !safeEqual(String(setupToken ?? '').trim(), expected)) {
+        return { ok: false, error: 'kurulum anahtarı hatalı' };
+      }
+    }
+    if (!String(username ?? '').trim() || String(password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` };
     }
     const { salt, hash } = hashPassword(password);
     const u = {
-      id: 'usr-' + crypto.randomBytes(4).toString('hex'),
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
       username: String(username).trim().slice(0, 40),
       name: String(name ?? username).trim().slice(0, 80),
       role: 'admin',
@@ -137,24 +302,94 @@ export function createAuthStore(dataDir) {
       last_login: null,
     };
     saveUsers([u]);
+    try {
+      fs.unlinkSync(SETUP);
+    } catch {
+      /* yok */
+    }
     audit(u.username, 'bootstrap', 'ilk yönetici');
-    const token = sign({ uid: u.id, role: 'admin', pv: u.hash.slice(0, 8), exp: Date.now() + SESSION_TTL_S * 1000 });
-    return { ok: true, token, user: publicUser(u) };
+    return { ok: true, token: sessionToken(u, { hours: SESSION_TTL_S / 3600 }), user: publicUser(u) };
   }
 
-  function refresh(user, hours = 8) {
-    const list = users();
-    const u = list.find((x) => x.id === user.id);
+  /** Mevcut oturumu yeniler: aynı sid, aynı ilk giriş anı (mutlak sınır korunur). */
+  function refresh(session, hours = 8) {
+    if (!session?.sid || !Number.isFinite(session.at)) return null;
+    const u = users().find((x) => x.id === session.uid);
     if (!u) return null;
-    const ttl = Math.max(1, Math.min(168, Number(hours) || 8)) * 3600 * 1000;
-    return sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), exp: Date.now() + ttl });
+    return sessionToken(u, { hours, sid: session.sid, at: session.at, via: session.via });
   }
 
+  /** Doğrulanmış bir dış kimlik (SSO) için yeni oturum; TOTP açıksa önce kod istenir. */
+  function startSession(uid, hours = 8) {
+    const list = users();
+    const u = list.find((x) => x.id === uid);
+    if (!u) return { ok: false, error: 'kullanıcı yok' };
+    if (u.totp_enabled) return { ok: true, otpRequired: true, challenge: otpChallenge(u.id, 'sso') };
+    u.last_login = new Date().toISOString();
+    saveUsers(list);
+    return { ok: true, token: sessionToken(u, { hours, via: 'sso' }), user: publicUser(u) };
+  }
+
+  /**
+   * SSO kimliğini yerel kullanıcıya bağlar.
+   * Sıra: kayıtlı (iss, sub) bağı → e-posta (yalnız doğrulanmışsa ya da yönetici açıkça
+   * "e-postaya güven" dediyse; ilk eşleşmede bağ kaydedilir) → otomatik hesap (kullanıcı rolü).
+   */
+  function linkSso({ iss, sub, email, emailVerified, trustEmail, autoProvision, name }) {
+    const issuer = String(iss ?? '');
+    const subject = String(sub ?? '');
+    if (!issuer || !subject) return { ok: false, error: 'kimlikte iss/sub yok' };
+    const list = users();
+    let u = list.find((x) => x.oidc_iss === issuer && x.oidc_sub === subject);
+    if (u) return { ok: true, user: publicUser(u) };
+
+    const mail = String(email ?? '').trim().toLowerCase();
+    // e-posta yalnız düz bir adresse ve doğrulanmışsa (ya da IdP iddia göndermiyor ve yönetici güveniyorsa)
+    // kullanılır; boşluk/CRLF içeren değer kullanıcı adına ve e-posta başlıklarına girmez
+    const mailTrusted = /^[^\s<>"(),;:\\]+@[^\s<>"(),;:\\]+$/.test(mail) &&
+      (emailVerified === true || (trustEmail === true && emailVerified === undefined));
+    if (mailTrusted) {
+      u = list.find((x) => x.username.toLowerCase() === mail);
+      if (u) {
+        if (u.oidc_sub) return { ok: false, error: 'bu hesap başka bir SSO kimliğine bağlı' };
+        u.oidc_iss = issuer;
+        u.oidc_sub = subject;
+        saveUsers(list);
+        audit(u.username, 'sso_linked', issuer);
+        return { ok: true, user: publicUser(u) };
+      }
+    }
+    if (!autoProvision) return { ok: false, error: 'bu hesap için yetki tanımlı değil' };
+    const username = (mailTrusted ? mail : 'sso-' + crypto.createHash('sha256').update(issuer + '\n' + subject).digest('hex').slice(0, 16)).slice(0, 40);
+    if (list.some((x) => x.username.toLowerCase() === username.toLowerCase())) {
+      return { ok: false, error: 'kullanıcı adı çakışıyor' };
+    }
+    const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('base64url'));
+    u = {
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
+      username,
+      name: String(name ?? username).trim().slice(0, 80),
+      role: 'user',
+      salt,
+      hash,
+      oidc_iss: issuer,
+      oidc_sub: subject,
+      created_at: new Date().toISOString(),
+      last_login: null,
+    };
+    list.push(u);
+    saveUsers(list);
+    audit(u.username, 'sso_provisioned', issuer);
+    return { ok: true, user: publicUser(u) };
+  }
+
+  // ── TOTP ───────────────────────────────────────────────
   /** Bekleyen TOTP sırrını yazar (henüz etkin değil). */
   function setPendingTotp(uid, secret) {
     const list = users();
     const u = list.find((x) => x.id === uid);
     if (!u) return { ok: false, error: 'kullanıcı yok' };
+    if (u.totp_enabled) return { ok: false, error: 'iki adımlı doğrulama zaten açık — önce kapatın' };
     u.totp_pending = secret;
     saveUsers(list);
     return { ok: true };
@@ -165,10 +400,12 @@ export function createAuthStore(dataDir) {
     const list = users();
     const u = list.find((x) => x.id === uid);
     if (!u || !u.totp_pending) return { ok: false, error: 'kurulum başlatılmamış' };
-    if (!verifyTotp(u.totp_pending, code)) return { ok: false, error: 'kod doğrulanamadı' };
+    const step = matchTotpStep(u.totp_pending, code);
+    if (step < 0) return { ok: false, error: 'kod doğrulanamadı' };
     u.totp_secret = u.totp_pending;
     delete u.totp_pending;
     u.totp_enabled = true;
+    u.totp_last_step = step;
     u.recovery_hashes = (codes ?? []).map((c) => hashCode(c));
     saveUsers(list);
     audit(u.username, 'totp_enabled');
@@ -181,6 +418,7 @@ export function createAuthStore(dataDir) {
     if (!u) return { ok: false, error: 'kullanıcı yok' };
     delete u.totp_secret;
     delete u.totp_pending;
+    delete u.totp_last_step;
     u.totp_enabled = false;
     u.recovery_hashes = [];
     saveUsers(list);
@@ -188,56 +426,54 @@ export function createAuthStore(dataDir) {
     return { ok: true, user: publicUser(u) };
   }
 
-  /** İki adımlı girişin ikinci aşaması: TOTP veya kurtarma kodu. */
+  /** İki adımlı girişin ikinci aşaması: TOTP veya kurtarma kodu. Meydan okuma tek kullanımlık. */
   function verifyOtp(challengeToken, code, hours = 8) {
-    let payload;
-    try {
-      const [body, sig] = challengeToken.split('.');
-      if (!body || !sig) return { ok: false, error: 'geçersiz meydan okuma' };
-      const expect = crypto.createHmac('sha256', secret()).update(body).digest('base64url');
-      if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) {
-        return { ok: false, error: 'geçersiz meydan okuma' };
-      }
-      payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    } catch {
-      return { ok: false, error: 'geçersiz meydan okuma' };
-    }
-    if (payload.stage !== 'otp' || payload.exp < Date.now()) return { ok: false, error: 'süre doldu, tekrar giriş yapın' };
+    const p = unsign(String(challengeToken ?? ''));
+    if (!p || p.stage !== 'otp' || !p.jti) return { ok: false, error: 'geçersiz meydan okuma' };
+    const now = Date.now();
+    if (!(p.exp >= now) || usedChallenges.has(p.jti)) return { ok: false, error: 'süre doldu, tekrar giriş yapın' };
 
     const list = users();
-    const u = list.find((x) => x.id === payload.uid);
+    const u = list.find((x) => x.id === p.uid);
     if (!u || !u.totp_enabled) return { ok: false, error: 'kullanıcı yok' };
 
     const clean = String(code ?? '').trim().toUpperCase();
     const recoveryIdx = (u.recovery_hashes ?? []).indexOf(hashCode(clean));
-    const okCode = verifyTotp(u.totp_secret, clean) || recoveryIdx >= 0;
-    if (!okCode) {
+    const step = recoveryIdx >= 0 ? -1 : matchTotpStep(u.totp_secret, clean);
+    // aynı zaman adımındaki kod ikinci kez kullanılamaz
+    const totpOk = step >= 0 && step > (Number(u.totp_last_step) || 0);
+    if (!totpOk && recoveryIdx < 0) {
       audit(u.username, 'otp_failed');
       return { ok: false, error: 'kod hatalı' };
     }
+    for (const [jti, exp] of usedChallenges) if (exp < now) usedChallenges.delete(jti);
+    usedChallenges.set(p.jti, p.exp);
     if (recoveryIdx >= 0) {
       u.recovery_hashes.splice(recoveryIdx, 1);
       audit(u.username, 'recovery_code_used');
+    } else {
+      u.totp_last_step = step;
     }
 
     u.last_login = new Date().toISOString();
     saveUsers(list);
-    const ttl = Math.max(1, Math.min(168, Number(hours) || 8)) * 3600 * 1000;
-    const token = sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), exp: Date.now() + ttl });
     audit(u.username, 'login');
-    return { ok: true, token, user: publicUser(u) };
+    return { ok: true, token: sessionToken(u, { hours, via: p.via }), user: publicUser(u) };
   }
 
+  // ── kullanıcı yönetimi ─────────────────────────────────
   function createUser({ username, password, name, role }) {
-    if (!username || String(password ?? '').length < 8) return { ok: false, error: 'kullanıcı adı ve en az 8 karakterli parola gerekli' };
+    if (!String(username ?? '').trim() || String(password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` };
+    }
     if (!['admin', 'user'].includes(role)) return { ok: false, error: 'rol admin veya user olmalı' };
     const list = users();
-    if (list.some((x) => x.username.toLowerCase() === String(username).toLowerCase())) {
+    if (list.some((x) => x.username.toLowerCase() === String(username).trim().toLowerCase())) {
       return { ok: false, error: 'bu kullanıcı adı zaten var' };
     }
     const { salt, hash } = hashPassword(password);
     const u = {
-      id: 'usr-' + crypto.randomBytes(4).toString('hex'),
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
       username: String(username).trim().slice(0, 40),
       name: String(name ?? username).trim().slice(0, 80),
       role,
@@ -255,10 +491,17 @@ export function createAuthStore(dataDir) {
     const list = users();
     const u = list.find((x) => x.id === id);
     if (!u) return { ok: false, error: 'kullanıcı yok' };
-    if (patch.role && ['admin', 'user'].includes(patch.role)) u.role = patch.role;
+    if (patch.password !== undefined && String(patch.password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `parola en az ${MIN_PASSWORD} karakter` };
+    }
+    if (patch.role && ['admin', 'user'].includes(patch.role) && patch.role !== u.role) {
+      if (u.role === 'admin' && list.filter((x) => x.role === 'admin').length === 1) {
+        return { ok: false, error: 'son yöneticinin rolü değiştirilemez' };
+      }
+      u.role = patch.role;
+    }
     if (patch.name) u.name = String(patch.name).slice(0, 80);
-    if (patch.password) {
-      if (String(patch.password).length < 8) return { ok: false, error: 'parola en az 8 karakter' };
+    if (patch.password !== undefined) {
       const { salt, hash } = hashPassword(patch.password);
       u.salt = salt;
       u.hash = hash;
@@ -293,12 +536,20 @@ export function createAuthStore(dataDir) {
     users: () => users().map(publicUser),
     hasUsers: () => users().length > 0,
     login,
+    checkPassword,
+    challengeUser,
+    ensureSetupToken,
     bootstrap,
     createUser,
     updateUser,
     removeUser,
     verify,
     refresh,
+    revoke,
+    deviceToken,
+    knownDevice,
+    startSession,
+    linkSso,
     setPendingTotp,
     enableTotp,
     disableTotp,

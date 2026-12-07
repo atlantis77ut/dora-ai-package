@@ -30,7 +30,14 @@ Bağlantı **30 dakika** geçerli, **tek kullanımlık**; parola belirlenince t�
 | Parola | `••••` | `secrets.json` içinde, geri gösterilmez |
 | SSL (465) | ☐ | örtük TLS |
 | self-signed kabul | ☐ | **yalnız test ortamı** |
+| şifresiz aktarıcıya izin ver | ☐ | **önerilmez**; yalnız TLS sunmayan iç aktarıcı için |
 | Etkin | ☑ | kapalıyken iletiler kuyruğa alınır |
+
+**TLS zorunlu (varsayılan):** Sunucu STARTTLS sunmuyorsa ve SSL (465) seçili değilse ileti
+gönderilmez ve kuyruğa alınır. Neden: davet ve parola sıfırlama bağlantıları e-postayla gider;
+araya giren biri STARTTLS'i silerse bağlantıyı okuyup hesabı ele geçirebilir. İstisnalar: aynı
+makinedeki aktarıcı (`localhost`, `127.x`) ve yöneticinin açıkça işaretlediği "şifresiz
+aktarıcıya izin ver". Şifresiz bağlantıda SMTP parolası hiçbir durumda gönderilmez.
 
 Kaydettikten sonra **Test gönder** ile doğrula.
 
@@ -46,7 +53,10 @@ EHLO → (STARTTLS) → AUTH PLAIN|LOGIN → MAIL FROM → RCPT TO → DATA → 
 - Kimlik doğrulama: `AUTH PLAIN`, `AUTH LOGIN`
 - Gövde: UTF-8, `Content-Transfer-Encoding: base64`; konu `=?UTF-8?B?…?=`
 - Satır başındaki nokta kaçışı (SMTP transparency) uygulanır
-- 15 saniye zaman aşımı
+- 15 saniye zaman aşımı (STARTTLS el sıkışması dahil)
+- Alıcı/gönderen düz posta adresi olmalı (boşluk, satır sonu, `<>` yok)
+- Bağlantı-yerel ve bulut meta veri adreslerine bağlanılmaz
+- Sunucu adresi değiştirilip parola yeniden girilmezse saklı parola silinir
 
 ---
 
@@ -108,6 +118,8 @@ Testte kullandığımız yaklaşım: sahte SMTP sunucusu (`tests/unit/mailer.tes
 | `SMTP zaman aşımı` | port kapalı / güvenlik duvarı | 587/465 çıkışına izin ver |
 | `sertifika` hatası | self-signed sertifika | Yalnız testte **self-signed kabul** işaretle |
 | `STARTTLS reddedildi` | sunucu düz metin bekliyor | SSL işaretini kaldır veya portu değiştir |
+| `SMTP sunucusu TLS sunmuyor` | aktarıcı STARTTLS ilan etmiyor (ya da araya giren silmiş) | Aktarıcıda TLS'i açın; iç ağda bilinçli olarak gerekiyorsa "şifresiz aktarıcıya izin ver" |
+| `kimlik bilgisi gönderilmedi` | şifresiz bağlantıda AUTH | Aktarıcıda TLS'i açın veya kimlik doğrulamasız relay kullanın |
 | İleti gitti ama spam'de | SPF/DKIM yok | Gönderen alan adına SPF + DKIM ekle |
 | Türkçe karakter bozuk | eski istemci | Paket UTF-8 + base64 kullanıyor; istemci tarafında sorun varsa bildir |
 

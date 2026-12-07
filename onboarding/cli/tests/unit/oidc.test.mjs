@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { verifyIdToken, makeState, verifyState, buildAuthUrl, jwkToKey } from '../../src/orl/oidc.mjs';
+import { verifyIdToken, makeState, verifyState, buildAuthUrl, jwkToKey, discover, exchangeCode } from '../../src/orl/oidc.mjs';
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
@@ -83,4 +83,47 @@ test('oidc: yetkilendirme URL\'i doğru parametreleri taşır', () => {
 test('oidc: JWK → KeyObject dönüşümü', () => {
   const key = jwkToKey(jwk);
   assert.equal(key.asymmetricKeyType, 'rsa');
+});
+
+test('oidc: beklenen nonce varken nonce taşımayan token reddedilir', () => {
+  const { nonce, ...noNonce } = baseClaims;
+  const t = signIdToken(noNonce);
+  assert.equal(verifyIdToken(t, jwks, { nonce: 'n-1' }).reason, 'nonce');
+});
+
+test('oidc: eşleşmeyen kid başka anahtarla denenmez', () => {
+  const t = signIdToken({ ...baseClaims }, { kid: 'yok' });
+  assert.equal(verifyIdToken(t, jwks).reason, 'anahtar_yok');
+  const other = { ...crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ format: 'jwk' }), kid: 'k2' };
+  const noKid = signIdToken({ ...baseClaims }, { kid: null });
+  assert.equal(verifyIdToken(noKid, { keys: [jwk, other] }).reason, 'anahtar_yok', 'kid yoksa çok anahtarlı JWKS kabul edilmez');
+  assert.equal(verifyIdToken(noKid, jwks).valid, true);
+});
+
+test('oidc: ES256 (IEEE P1363) imzası doğrulanır', () => {
+  const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const ecJwk = { ...ec.publicKey.export({ format: 'jwk' }), kid: 'e1' };
+  const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'e1' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(baseClaims)).toString('base64url');
+  const sig = crypto.sign('sha256', Buffer.from(`${header}.${body}`), { key: ec.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  assert.equal(verifyIdToken(`${header}.${body}.${sig}`, { keys: [ecJwk] }, { nonce: 'n-1' }).valid, true);
+});
+
+test('oidc: keşif belgesi issuer ve adres denetimi', async () => {
+  const doc = (over = {}) => async () => ({
+    ok: true,
+    json: async () => ({
+      issuer: 'https://idp.ornek.local',
+      authorization_endpoint: 'https://idp.ornek.local/auth',
+      token_endpoint: 'https://idp.ornek.local/token',
+      jwks_uri: 'https://idp.ornek.local/jwks',
+      ...over,
+    }),
+  });
+  assert.equal((await discover('https://idp.ornek.local/', doc())).issuer, 'https://idp.ornek.local');
+  await assert.rejects(() => discover('https://idp.ornek.local', doc({ issuer: 'https://kotu.example' })), /uyuşmuyor/);
+  await assert.rejects(() => discover('https://idp.ornek.local', doc({ token_endpoint: 'http://idp.ornek.local/token' })), /https/);
+  await assert.rejects(() => discover('https://idp.ornek.local', doc({ jwks_uri: 'https://169.254.169.254/' })), /yasak/);
+  await assert.rejects(() => discover('http://idp.ornek.local', doc()), /https/);
+  await assert.rejects(() => exchangeCode({ token_endpoint: 'https://[::ffff:127.0.0.1]/t' }, 'c', doc()), /yasak/);
 });

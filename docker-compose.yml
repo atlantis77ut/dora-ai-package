@@ -9,12 +9,20 @@ services:
     environment:
       - NODE_ENV=production
       - LOG_LEVEL=info
+    # root olarak çalışmaz
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true
     command: ["node", "bin/dora-onboard.mjs", "--help"]
 
   schema-validator:
     image: node:20-alpine
     working_dir: /app
+    user: node
+    environment:
+      - NPM_CONFIG_PREFIX=/home/node/.npm-global
     volumes:
-      - ./schema:/app/schema
-      - ./data:/app/data
-    command: sh -c "npm install -g ajv-cli && ajv validate -s 'schema/*.json' -d 'data/**/*.yaml' --strict=false"
+      - ./schema:/app/schema:ro
+      - ./data:/app/data:ro
+    # sürüm sabit: her çalıştırmada değişen bir paketin kodu çalışmasın
+    command: sh -c "npm install -g --ignore-scripts ajv-cli@5.0.0 && /home/node/.npm-global/bin/ajv validate -s 'schema/*.json' -d 'data/**/*.yaml' --strict=false"

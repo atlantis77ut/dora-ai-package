@@ -12,9 +12,12 @@ Group=dora
 WorkingDirectory=/opt/dora-ai-package
 # /etc/dora/dora.env varsa okunur (SMTP, SIEM, DORA_DATA_DIR gibi ayarlar için).
 # Dosya 0600 ve root:dora sahipliğinde olmalı; sırlar unit içine yazılmaz.
+# EnvironmentFile değerleri aşağıdaki Environment= satırlarını geçersiz kılar.
 EnvironmentFile=-/etc/dora/dora.env
 Environment=PORT=8080
-Environment=HOST=0.0.0.0
+# Varsayılan yalnız yerel: dışarıya nginx + TLS ile açılır (scripts/install-tls.mjs).
+# TLS'siz doğrudan erişim gerekiyorsa (önerilmez) dora.env içine HOST=0.0.0.0 yazın.
+Environment=HOST=127.0.0.1
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/node /opt/dora-ai-package/onboarding/cli/tools/server.mjs --port ${PORT} --host ${HOST}
 Restart=always

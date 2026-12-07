@@ -65,7 +65,13 @@ export function createBackup({ root = ROOT, outFile, includeSessions = true } = 
   const all = [...entries, { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8') }];
   const buf = zipStore(all, new Date());
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
-  fs.writeFileSync(outFile, buf);
+  // yedek parola özetlerini ve sırları içerir: yalnız sahibi okur
+  fs.writeFileSync(outFile, buf, { mode: 0o600 });
+  try {
+    fs.chmodSync(outFile, 0o600);
+  } catch {
+    /* Windows */
+  }
 
   return { outFile, files: manifest.files.length, bytes: buf.length, sha256: sha256(buf) };
 }

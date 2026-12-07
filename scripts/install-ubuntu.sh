@@ -64,8 +64,16 @@ if [ -d "$TARGET/.git" ] || [ -f "$TARGET/README.md" ]; then
 elif [ "$OFFLINE" -eq 1 ]; then
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   mkdir -p "$TARGET"
-  tar -C "$SRC" --exclude=.git --exclude=node_modules --exclude=.dora-onboarding -cf - . | tar -C "$TARGET" -xf -
-  ok "mevcut dizinden kopyalandı: $SRC"
+  if command -v git >/dev/null 2>&1 && git -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    # yalnız depoda izlenen dosyalar: web-data/ (oturum anahtarı, kullanıcılar),
+    # geliştirici lisans anahtarı ve izlenmeyen dosyalar kuruluma taşınmaz
+    git -C "$SRC" archive --format=tar HEAD | tar -C "$TARGET" -xf -
+    ok "depodan (git archive HEAD) kopyalandı: $SRC"
+  else
+    tar -C "$SRC" --exclude=./.git --exclude=node_modules --exclude=./.dora-onboarding --exclude=./web-data \
+      --exclude=dev-private.pem --exclude='*.key' --exclude='.env*' --exclude=./yedek -cf - . | tar -C "$TARGET" -xf -
+    ok "mevcut dizinden kopyalandı (web-data ve özel anahtarlar hariç): $SRC"
+  fi
 else
   git clone --depth 1 "$REPO_URL" "$TARGET"
   ok "klonlandı: $REPO_URL"
@@ -80,8 +88,14 @@ if [ "$SERVICE" -eq 1 ]; then
   else
     ok "kullanıcı var: dora"
   fi
-  chown -R dora:dora "$TARGET"
-  ok "sahiplik: dora:dora"
+  # Kod root'a ait ve servis için salt okunur; servis yalnız veri dizinlerine yazar.
+  # Böylece ele geçirilmiş bir süreç uygulama kodunu değiştiremez.
+  chown -R root:root "$TARGET"
+  chmod -R go-w "$TARGET"
+  mkdir -p "$TARGET/web-data" "$TARGET/.dora-onboarding"
+  chown -R dora:dora "$TARGET/web-data" "$TARGET/.dora-onboarding"
+  chmod 700 "$TARGET/web-data" "$TARGET/.dora-onboarding"
+  ok "sahiplik: kod root:root, veri dora:dora (700)"
 fi
 
 # ── 4) testler ───────────────────────────────────────────
@@ -122,13 +136,18 @@ if [ "$BACKUP_TIMER" -eq 1 ]; then
 fi
 
 # ── 7) özet ──────────────────────────────────────────────
-IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 say "Kurulum tamam"
 cat <<EOF
   Dizin      : $TARGET
   Node       : $(node -v)
-  Dashboard  : http://${IP:-<sunucu-ip>}:$PORT/dashboard/
-  Sağlık     : http://${IP:-<sunucu-ip>}:$PORT/healthz
+  Uygulama   : http://127.0.0.1:$PORT/app/  (servis yalnız yerelde dinler)
+  Sağlık     : http://127.0.0.1:$PORT/healthz
+
+  İlk yönetici hesabı kurulum anahtarı ister (tek kullanımlık, servis ilk açılışta üretir):
+    sudo cat $TARGET/web-data/bootstrap-token
+
+  Dışarıdan erişim için HTTPS kurun (aşağıda). TLS'siz doğrudan erişim gerekiyorsa
+  (önerilmez) /etc/dora/dora.env içine HOST=0.0.0.0 yazıp servisi yeniden başlatın.
 
   Servis yoksa elle çalıştır:
     cd $TARGET/onboarding/cli && node tools/serve.mjs --port $PORT

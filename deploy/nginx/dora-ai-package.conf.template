@@ -70,6 +70,13 @@ server {
         include /etc/nginx/snippets/dora-proxy.conf;
     }
 
+    # Diğer API uçları: daha geniş, yine de IP başına sınırlı
+    location ^~ /api/ {
+        limit_req zone=dora_api burst=120 nodelay;
+        limit_req_status 429;
+        include /etc/nginx/snippets/dora-proxy.conf;
+    }
+
     # Sağlık uç noktası: gürültü yapmasın
     location = /healthz {
         access_log off;

@@ -6,7 +6,8 @@
 #
 # install-tls.mjs yazar. Neden: TLS'i nginx sonlandırdığında uygulama dışarıya
 # açılmamalı ve X-Forwarded-Proto başlığına güvenmesi gerekir (Secure çerez,
-# HSTS). Taban unit dosyası 0.0.0.0'da dinler; bu drop-in onu 127.0.0.1'e çeker.
+# HSTS). Taban unit de 127.0.0.1'de dinler; bu drop-in dora.env'de HOST=0.0.0.0
+# yazılmış olsa bile komut satırıyla 127.0.0.1'e sabitler.
 #
 # Yer tutucular: TARGET (kurulum dizini), PORT (uygulama portu)
 

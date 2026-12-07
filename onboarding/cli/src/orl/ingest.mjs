@@ -42,6 +42,9 @@ export function loadArtifactSchema(name, schemaDir = SCHEMA_DIR) {
   }
 }
 
+/** Alımla yazılamayan dosyalar: oturum durumu, alım kaydı ve sunucunun kendi kayıtları. */
+const RESERVED = new Set(['session.json', 'ingest-log.json', 'incidents.json', 'approvals.json', 'siem-events.json', 'evidence-bundle.zip']);
+
 export function ingest({ dir, from, allowUnknown = false, lenient = false, now = new Date() }) {
   if (!fs.existsSync(from)) throw new Error('Kaynak dizin yok: ' + from);
   const logFile = path.join(dir, 'ingest-log.json');
@@ -52,7 +55,13 @@ export function ingest({ dir, from, allowUnknown = false, lenient = false, now =
 
   for (const name of fs.readdirSync(from).sort()) {
     const src = path.join(from, name);
-    if (!fs.statSync(src).isFile()) continue;
+    // lstat: sembolik bağlantı izlenmez (bırakma dizininden dışarıdaki dosya okunmasın)
+    if (!fs.lstatSync(src).isFile()) continue;
+    // oturum durumu ve alım kaydı dışarıdan ezilemez (büyük/küçük harf duyarsız)
+    if (RESERVED.has(name.toLowerCase())) {
+      rejected.push({ file: name, reason: 'ayrılmış dosya adı' });
+      continue;
+    }
     const kind = classify(name);
     if (kind === 'unknown' && !allowUnknown) {
       rejected.push({ file: name, reason: 'desteklenmeyen tür' });

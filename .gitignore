@@ -22,3 +22,8 @@ yedek/
 web-data/
 onboarding/license/dev-private.pem
 *.key
+# özel anahtarlar; depoda yalnız lisans doğrulama açık anahtarı izlenir
+*.pem
+!onboarding/license/public-key.pem
+# yerel güvenlik inceleme raporu (sömürü adımları içerebilir)
+GUVENLIK-RAPORU.md

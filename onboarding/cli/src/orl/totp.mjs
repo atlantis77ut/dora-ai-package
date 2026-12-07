@@ -58,13 +58,22 @@ export function totp(secret, { step = 30, digits = 6, t = Date.now() } = {}) {
   return String(code % 10 ** digits).padStart(digits, '0');
 }
 
-export function verifyTotp(secret, code, { window = 1, step = 30, t = Date.now() } = {}) {
+export function verifyTotp(secret, code, opts = {}) {
+  return matchTotpStep(secret, code, opts) >= 0;
+}
+
+/**
+ * Kod pencere içindeki bir zaman adımıyla eşleşirse o adımın sayacını, yoksa -1 döner.
+ * Çağıran son kullanılan adımı saklayarak aynı kodun tekrar kullanılmasını engeller.
+ */
+export function matchTotpStep(secret, code, { window = 1, step = 30, t = Date.now() } = {}) {
   const c = String(code ?? '').replace(/\s/g, '');
-  if (!/^\d{6}$/.test(c)) return false;
+  if (!secret || !/^\d{6}$/.test(c)) return -1;
   for (let i = -window; i <= window; i++) {
-    if (totp(secret, { step, t: t + i * step * 1000 }) === c) return true;
+    const at = t + i * step * 1000;
+    if (totp(secret, { step, t: at }) === c) return Math.floor(at / 1000 / step);
   }
-  return false;
+  return -1;
 }
 
 export function otpauthUrl(issuer, account, secret) {
@@ -74,7 +83,8 @@ export function otpauthUrl(issuer, account, secret) {
 }
 
 export function generateRecoveryCodes(count = 10) {
-  return Array.from({ length: count }, () => crypto.randomBytes(5).toString('hex').toUpperCase().match(/.{1,5}/g).join('-'));
+  // 80 bit: XXXXX-XXXXX-XXXXX-XXXXX
+  return Array.from({ length: count }, () => crypto.randomBytes(10).toString('hex').toUpperCase().match(/.{1,5}/g).join('-'));
 }
 
 export function hashCode(code) {

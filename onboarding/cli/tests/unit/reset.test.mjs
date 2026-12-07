@@ -68,7 +68,8 @@ test('2fa: kurulum + etkinleştirme + kurtarma kodu', () => {
   const bad = store.verifyOtp(login.challenge, '000000');
   assert.equal(bad.ok, false);
 
-  const good = store.verifyOtp(login.challenge, totp(secret));
+  // etkinleştirmede kullanılan kod tekrar kabul edilmez; sonraki adımın kodu pencere içinde
+  const good = store.verifyOtp(login.challenge, totp(secret, { t: Date.now() + 30000 }));
   assert.equal(good.ok, true);
   assert.ok(store.verify(good.token));
 

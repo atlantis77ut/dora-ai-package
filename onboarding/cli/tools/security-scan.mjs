@@ -118,6 +118,19 @@ try {
   const trav = await req('/app/..%2f..%2fpackage.json');
   if (trav.status === 200) add('high', 'yol', 'yol dışına çıkma denemesi 200 döndü');
 
+  // sır ve depo dosyaları statik olarak hiç sunulmamalı (404)
+  for (const p of ['/web-data/secret.key', '/web-data/users.json', '/.git/config', '/onboarding/license/dev-private.pem', '/.env']) {
+    const r = await req(p);
+    if (r.status !== 404) add('high', 'sır', `${p} ${r.status} döndü (404 beklenir)`);
+  }
+
+  const csrfLogin = await fetch(BASE + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'x', password: 'y' }),
+  });
+  if (csrfLogin.status !== 403) add('medium', 'csrf', `CSRF başlıksız giriş ${csrfLogin.status} döndü (403 beklenir)`);
+
   const trav2 = await req('/dashboard/');
   if (trav2.status === 200) add('medium', 'yetkilendirme', '/dashboard/ oturumsuz erişilebilir');
 

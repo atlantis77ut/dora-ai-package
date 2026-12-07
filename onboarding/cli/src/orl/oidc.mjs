@@ -5,25 +5,70 @@
 // Keşif belgesi, JWKS ile imza doğrulama (RS256), iss/aud/exp/nonce kontrolleri.
 
 import crypto from 'node:crypto';
+import { safeFetch, isBlockedHostname, normalizeHost, BLOCKED_MESSAGE } from './netguard.mjs';
 
-/** Keşif belgesini okur (issuer + /.well-known/openid-configuration). */
-function assertIssuer(issuer) {
-  const u = new URL(String(issuer));
-  if (!/^https?:$/.test(u.protocol)) throw new Error('yalnız http/https issuer desteklenir');
-  if (['169.254.169.254', 'metadata.google.internal'].includes(u.hostname)) {
-    throw new Error('bulut meta veri adresine istek yasak');
-  }
+/** Yerel sahte IdP ile deneme: döngü adresine ve düz http'ye yalnız açık anahtarla izin. */
+function allowLoopback() {
+  return process.env.DORA_ALLOW_LOOPBACK_OIDC === '1';
 }
 
-export async function discover(issuer, fetchImpl = fetch) {
-  assertIssuer(issuer);
-  const url = String(issuer).replace(/\/+$/, '') + '/.well-known/openid-configuration';
+/** IdP istekleri: SSRF korumalı, yönlendirme izlenmez, 10 sn, 1 MB. */
+export function oidcFetch(url, init = {}) {
+  return safeFetch(url, { timeoutMs: 10_000, maxBytes: 1024 * 1024, allowLoopback: allowLoopback(), ...init });
+}
+
+/** IdP adresi: https zorunlu (döngü + izin hariç), iç/meta veri adresi yasak. */
+export function assertIdpUrl(value, label = 'issuer') {
+  let u;
+  try {
+    u = new URL(String(value));
+  } catch {
+    throw new Error(`${label} geçerli bir URL değil`);
+  }
+  const host = normalizeHost(u.hostname);
+  const loop = host === 'localhost' || host === '::1' || /^127\./.test(host);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loop && allowLoopback())) {
+    throw new Error(`${label} https olmalı`);
+  }
+  if (isBlockedHostname(host, { allowLoopback: allowLoopback() })) throw new Error(BLOCKED_MESSAGE);
+  return u;
+}
+
+const trimSlash = (v) => String(v ?? '').replace(/\/+$/, '');
+
+/** Keşif belgesini okur (issuer + /.well-known/openid-configuration) ve tutarlılığını denetler. */
+const DISCOVERY_TTL_MS = 10 * 60_000;
+const discoveryCache = new Map(); // issuer → { doc, exp }
+
+export function clearDiscoveryCache() {
+  discoveryCache.clear();
+}
+
+export async function discover(issuer, fetchImpl = oidcFetch) {
+  assertIdpUrl(issuer);
+  // önbellek yalnız gerçek istemcide (testler kendi fetch'ini verir)
+  const cacheable = fetchImpl === oidcFetch;
+  const hit = cacheable ? discoveryCache.get(issuer) : null;
+  if (hit && hit.exp > Date.now()) return hit.doc;
+  const doc = await discoverFresh(issuer, fetchImpl);
+  if (cacheable) {
+    if (discoveryCache.size > 20) discoveryCache.clear();
+    discoveryCache.set(issuer, { doc, exp: Date.now() + DISCOVERY_TTL_MS });
+  }
+  return doc;
+}
+
+async function discoverFresh(issuer, fetchImpl) {
+  const url = trimSlash(issuer) + '/.well-known/openid-configuration';
   const r = await fetchImpl(url, { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`keşif belgesi alınamadı: HTTP ${r.status}`);
   const doc = await r.json();
   for (const k of ['authorization_endpoint', 'token_endpoint', 'jwks_uri']) {
     if (!doc[k]) throw new Error(`keşif belgesinde ${k} yok`);
+    assertIdpUrl(doc[k], k);
   }
+  // Belge başka bir issuer'a aitse (yanlış yapılandırma ya da sahte belge) client_secret gönderilmez.
+  if (trimSlash(doc.issuer) !== trimSlash(issuer)) throw new Error('keşif belgesindeki issuer yapılandırmayla uyuşmuyor');
   return doc;
 }
 
@@ -40,7 +85,8 @@ export function buildAuthUrl(cfg, { state, nonce, discovery }) {
   return u.toString();
 }
 
-export async function exchangeCode(cfg, code, fetchImpl = fetch) {
+export async function exchangeCode(cfg, code, fetchImpl = oidcFetch) {
+  assertIdpUrl(cfg.token_endpoint, 'token_endpoint');
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
@@ -59,7 +105,8 @@ export async function exchangeCode(cfg, code, fetchImpl = fetch) {
   return tok;
 }
 
-export async function fetchJwks(cfg, fetchImpl = fetch) {
+export async function fetchJwks(cfg, fetchImpl = oidcFetch) {
+  assertIdpUrl(cfg.jwks_uri, 'jwks_uri');
   const r = await fetchImpl(cfg.jwks_uri, { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`JWKS alınamadı: HTTP ${r.status}`);
   return r.json();
@@ -94,14 +141,19 @@ export function verifyIdToken(idToken, jwks, { issuer, clientId, nonce, now = Da
   if (header.alg !== 'RS256' && header.alg !== 'ES256') return { valid: false, reason: 'algoritma' };
 
   const keys = jwks?.keys ?? [];
-  const jwk = keys.find((k) => !header.kid || k.kid === header.kid) ?? keys[0];
+  // kid varsa eşleşen anahtar zorunlu; yoksa yalnız tek anahtarlı JWKS kabul edilir
+  const jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys.length === 1 ? keys[0] : undefined;
   if (!jwk) return { valid: false, reason: 'anahtar_yok', claims };
 
   let ok = false;
   try {
     const key = jwkToKey(jwk);
-    const alg = header.alg === 'ES256' ? 'sha256' : 'RSA-SHA256';
-    ok = crypto.verify(alg, Buffer.from(parts[0] + '.' + parts[1]), key, Buffer.from(parts[2], 'base64url'));
+    const data = Buffer.from(parts[0] + '.' + parts[1]);
+    const sig = Buffer.from(parts[2], 'base64url');
+    // JWS ES256 imzası r||s (IEEE P1363) biçimindedir, DER değil
+    ok = header.alg === 'ES256'
+      ? crypto.verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig)
+      : crypto.verify('RSA-SHA256', data, key, sig);
   } catch {
     ok = false;
   }
@@ -113,7 +165,8 @@ export function verifyIdToken(idToken, jwks, { issuer, clientId, nonce, now = Da
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (clientId && !aud.includes(clientId)) return { valid: false, reason: 'audience', claims };
   if (!claims.exp || claims.exp * 1000 < now) return { valid: false, reason: 'suresi_dolmus', claims };
-  if (nonce && claims.nonce && claims.nonce !== nonce) return { valid: false, reason: 'nonce', claims };
+  // beklenen nonce verildiyse token'da bulunmalı ve eşit olmalı
+  if (nonce && claims.nonce !== nonce) return { valid: false, reason: 'nonce', claims };
 
   return { valid: true, claims };
 }

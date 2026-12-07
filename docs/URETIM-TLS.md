@@ -105,6 +105,10 @@ kandırabilirdi. Kod: `onboarding/cli/src/orl/proxy.mjs`, testler: `tests/unit/p
 `--trust-proxy` yalnız **başka bir makinedeki** ters vekil için gerekir. Aynı makinede nginx
 kullanıyorsanız gerekmez (loopback zaten güvenilir).
 
+`X-Real-IP` (giriş deneme sınırlarının kullandığı istemci adresi) aynı modelle değerlendirilir.
+Vekil başlığı her istekte `$remote_addr` ile **ezmelidir**; `--trust-proxy` açıkken uygulamaya
+vekil dışından erişilememelidir (`--host 127.0.0.1` ya da güvenlik duvarı).
+
 ---
 
 ## 6. Doğrulama

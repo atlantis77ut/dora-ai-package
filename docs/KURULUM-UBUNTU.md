@@ -85,20 +85,28 @@ sudo apt-get install -y nodejs
 
 ## 4. Erişim
 
-Servis ayakta:
+Servis varsayılan olarak **yalnız `127.0.0.1`** üzerinde dinler; dışarıya §5'teki nginx + TLS
+ile açılır. Sunucunun kendisinde:
 
 ```
-http://<sunucu-ip>:8080/            → yönlendirme (dashboard / site / sağlık)
-http://<sunucu-ip>:8080/dashboard/  → KPI, fazlar, süreçler, kontroller
-http://<sunucu-ip>:8080/site/       → landing sayfası
-http://<sunucu-ip>:8080/healthz     → {"ok":true,"version":"1.4.0"}
+http://127.0.0.1:8080/            → /app/ yönlendirmesi
+http://127.0.0.1:8080/app/        → uygulama (giriş)
+http://127.0.0.1:8080/dashboard/  → KPI, fazlar, süreçler, kontroller (yönetici oturumu)
+http://127.0.0.1:8080/healthz     → {"ok":true,"version":"…"}
 ```
 
-Yalnız iç ağda açmak için (ufw örneği):
+TLS'siz doğrudan erişim gerekiyorsa (lab, önerilmez) `/etc/dora/dora.env` içine
+`HOST=0.0.0.0` yazıp servisi yeniden başlatın ve portu yalnız iç ağa açın:
 
 ```bash
+sudo install -d -m 750 /etc/dora
+echo 'HOST=0.0.0.0' | sudo tee -a /etc/dora/dora.env
+sudo chmod 600 /etc/dora/dora.env && sudo systemctl restart dora-ai-package
 sudo ufw allow from 10.0.0.0/8 to any port 8080 proto tcp
 ```
+
+Kurulum betiği uygulama kodunu `root:root` (servis için salt okunur), `web-data/` ve
+`.dora-onboarding/` dizinlerini `dora:dora` (700) yapar.
 
 Servisi yönetmek:
 
@@ -112,8 +120,16 @@ sudo systemctl restart dora-ai-package
 
 ## 4b. İlk açılış ve kullanıcılar
 
-`http://<sunucu-ip>:8080/app/` ilk açıldığında **yönetici hesabı** oluşturmanızı ister
-(kullanıcı adı + en az 8 karakterli parola). Bu hesap:
+`/app/` ilk açıldığında **yönetici hesabı** oluşturmanızı ister: kurulum anahtarı, kullanıcı
+adı ve en az 8 karakterli parola. Kurulum anahtarı servis ilk açıldığında üretilir, günlüğe
+yazılmaz ve tek kullanımlıktır (hesap oluşunca silinir); sunucuyu ağda ilk bulan kişinin
+yönetici olmasını önler:
+
+```bash
+sudo cat /opt/dora-ai-package/web-data/bootstrap-token
+```
+
+Bu hesap:
 
 - teknik paneli (`/dashboard/`) ve kanıt JSON'larını görür,
 - **Yönetim** sekmesinden kullanıcı ekler (rol: yönetici / kullanıcı),
@@ -124,6 +140,11 @@ Varlıklarım, Sorumlular, Belgeler — süreç kodu, JSON veya teknik sayaç yo
 
 `web-data/users.json`, `web-data/secret.key`, `web-data/audit.log` 0600 izniyle yazılır;
 `web-data/` dizinini yedeklerken bu dosyaları da koruyun.
+
+Güvenlik varsayılanları: giriş denemeleri IP + kullanıcı başına sınırlıdır (artan kilit süresi),
+çıkış oturumu sunucuda iptal eder, oturum en çok 7 gün sürer (yenileme uzatmaz), iki adımlı
+doğrulamayı açmak parolayı yeniden ister ve aynı TOTP kodu iki kez kabul edilmez. Bu sürüme
+yükseltmede herkes bir kez yeniden giriş yapar.
 
 ## 4c. SSO (kurumsal giriş)
 
@@ -156,16 +177,22 @@ giriş uçlarına hız sınırı koyar ve uygulamayı yerel arayüze çeker.
 - Kendinden imzalı sertifikayla lab denemesi: `--self-signed`
 - Hiçbir şey yazmadan plan görmek: `--dry-run`
 
-Düz HTTP ile devam ederseniz servisi `--host 127.0.0.1` ile çalıştırıp yalnız iç ağa açın
-(§4'teki ufw örneği).
+Düz HTTP ile devam ederseniz §4'teki `HOST=0.0.0.0` + ufw adımlarıyla yalnız iç ağa açın.
+SMTP için de TLS gerekir (ayrıntı: [`EPOSTA.md`](EPOSTA.md)).
+
+Giriş deneme sınırları istemci IP'sine göre çalışır. Aynı makinedeki nginx'in `X-Real-IP`
+başlığı kullanılır; vekil başka bir makinedeyse uygulama `--trust-proxy` ile başlatılmalıdır,
+aksi hâlde tüm istekler vekilin adresinden gelmiş sayılır. Her iki durumda vekil başlığı
+`$remote_addr` ile ezmelidir (`deploy/nginx/dora-proxy.conf` ezer).
 
 ---
 
 ## 6. Offline kurulum (ağ erişimi olmayan sunucu)
 
 ```bash
-# geliştirme makinesinde
-tar --exclude=.git --exclude=node_modules -czf dora.tar.gz -C dora-ai-package .
+# geliştirme makinesinde — yalnız depoda izlenen dosyalar (web-data/, özel anahtarlar ve
+# yerel oturumlar pakete girmez)
+git -C dora-ai-package archive --format=tar.gz -o dora.tar.gz HEAD
 
 # sunucuya taşı
 scp dora.tar.gz kullanici@sunucu:/tmp/
@@ -206,7 +233,8 @@ Bir adım başarısız olursa betik hangi adımda durduğunu ve son 15 satırı 
 | `Node.js 18+ gerekli` | Eski sürüm | `node -v` kontrol, yükselt |
 | `EADDRINUSE` | Port dolu | `--port 8081` veya `ss -ltnp \| grep 8080` |
 | Sayfa açılmıyor | ufw / güvenlik grubu | Portu iç ağa aç (§4) |
-| `permission denied` (dosya) | `dora` kullanıcısı okuyamıyor | `chown -R dora:dora /opt/dora-ai-package` |
+| `permission denied` (dosya) | `dora` kullanıcısı veri dizinine yazamıyor | `sudo chown -R dora:dora /opt/dora-ai-package/web-data /opt/dora-ai-package/.dora-onboarding` (kod `root` kalmalı) |
+| İlk kurulumda "kurulum anahtarı hatalı" | Anahtar eksik/yanlış kopyalandı | `sudo cat …/web-data/bootstrap-token`; dosya yoksa servisi yeniden başlatın |
 | Servis sürekli yeniden başlıyor | Yanlış node yolu | `which node` → unit içindeki `ExecStart` ile karşılaştır |
 | Dashboard boş görünüyor | `dashboard/` üretilmemiş | `node docs/tools/build-dashboard.mjs` |
 

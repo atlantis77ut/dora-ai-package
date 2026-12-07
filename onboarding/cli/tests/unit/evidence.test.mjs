@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { buildBundle, verifyBundle, sha256, computeChain } from '../../src/orl/evidence.mjs';
+import { buildBundle, verifyBundle, sha256, computeChain, unzipStore } from '../../src/orl/evidence.mjs';
 
 function sessionDir(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dora-ev-'));
@@ -88,4 +88,18 @@ test('kanıt: değiştirilmiş dosya içeriği yakalanır', () => {
   const v = verifyBundle(bad);
   assert.equal(v.ok, false);
   assert.ok(v.problems.some((p) => p.includes('değişmiş') || p.includes('zincir')), JSON.stringify(v.problems));
+});
+
+test('kanıt: lisans anahtarı pakete girmez', () => {
+  const lic = { mode: 'commercial', token: 'GIZLI-LISANS-ANAHTARI', claims: { licensee: 'Banka' } };
+  const dir = sessionDir({ 'session.json': { session_id: 'ob-test-1', license: lic }, 'a.json': { x: 1 } });
+  const out = path.join(dir, 'bundle.zip');
+  buildBundle({ dir, session: { ...session, license: lic }, outFile: out });
+  const raw = fs.readFileSync(out);
+  assert.equal(raw.includes(Buffer.from('GIZLI-LISANS-ANAHTARI')), false);
+  const entry = unzipStore(raw).find((e) => e.name === 'evidence/session.json');
+  const s = JSON.parse(entry.data.toString('utf8'));
+  assert.equal(s.license.token_redacted, true);
+  assert.equal(s.license.claims.licensee, 'Banka');
+  assert.equal(verifyBundle(out).ok, true);
 });
