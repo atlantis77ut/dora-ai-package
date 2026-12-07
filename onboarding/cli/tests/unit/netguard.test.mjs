@@ -96,3 +96,26 @@ test('netguard: yönlendirme izlenmez, boyut ve süre sınırı', async () => {
     s.close();
   }
 });
+
+test('netguard: SIIT, 6to4, Teredo, yerel NAT64 ve fec0 biçimleri', () => {
+  for (const a of ['::ffff:0:7f00:1', '::ffff:0:169.254.169.254', '2002:a9fe:a9fe::1', '2002:7f00:1::', '2001:0:4136:e378::1', '64:ff9b:1::a9fe:a9fe', 'fec0::1']) {
+    assert.equal(isBlockedAddress(a), true, a);
+  }
+  assert.equal(isBlockedAddress('2002:808:808::1'), false, '6to4 ile genel adres serbest');
+});
+
+test('netguard: discardBody gövdeyi beklemez', async () => {
+  const s = await server((req, res) => {
+    res.writeHead(200);
+    res.write('a');
+    // gövde hiç bitmez
+  });
+  const base = `http://127.0.0.1:${s.address().port}`;
+  try {
+    const r = await safeFetch(base + '/', { allowLoopback: true, discardBody: true, timeoutMs: 2000 });
+    assert.equal(r.status, 200);
+  } finally {
+    s.closeAllConnections?.();
+    s.close();
+  }
+});

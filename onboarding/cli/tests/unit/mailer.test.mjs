@@ -112,3 +112,16 @@ test('posta: outbox kuyruğa alır ve hata kaydeder', () => {
   box.remove(item.id);
   assert.equal(box.list().length, 0);
 });
+
+test('posta: CR/LF ya da açılı ayraç içeren adres reddedilir (komut/başlık enjeksiyonu)', async () => {
+  const cfg = { host: '127.0.0.1', port: 1, from: 'dora@ornek.local' };
+  await assert.rejects(() => sendMail(cfg, { to: 'a@b.c\r\nRCPT TO:<x@y.z>', subject: 's', text: 't' }), /alıcı adresi geçersiz/);
+  await assert.rejects(() => sendMail(cfg, { to: '<a@b.c>', subject: 's', text: 't' }), /alıcı adresi geçersiz/);
+  await assert.rejects(() => sendMail({ ...cfg, from: 'x\n@y' }, { to: 'a@b.c', subject: 's', text: 't' }), /gönderen adresi geçersiz/);
+});
+
+test('posta: bulut meta veri / bağlantı-yerel sunucuya bağlanılmaz', async () => {
+  const msg = { to: 'a@b.c', subject: 's', text: 't' };
+  await assert.rejects(() => sendMail({ host: '169.254.169.254', port: 25, from: 'd@o.l' }, msg), /yasak/);
+  await assert.rejects(() => sendMail({ host: '[::ffff:169.254.169.254]', port: 25, from: 'd@o.l' }, msg), /yasak/);
+});

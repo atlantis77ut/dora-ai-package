@@ -178,8 +178,11 @@ giriş uçlarına hız sınırı koyar ve uygulamayı yerel arayüze çeker.
 - Hiçbir şey yazmadan plan görmek: `--dry-run`
 
 Düz HTTP ile devam ederseniz §4'teki `HOST=0.0.0.0` + ufw adımlarıyla yalnız iç ağa açın.
-SMTP için de TLS gerekir: şifresiz bağlantıda kimlik bilgisi yalnız aynı makinedeki aktarıcıya
-(`localhost`) gönderilir.
+SMTP için de TLS gerekir (ayrıntı: [`EPOSTA.md`](EPOSTA.md)).
+
+Giriş deneme sınırları istemci IP'sine göre çalışır. nginx arkasında uygulama `--trust-proxy`
+ile başlatılmalıdır (install-tls.mjs bunu yapar); aksi hâlde tüm istekler vekilin adresinden
+gelmiş sayılır.
 
 ---
 

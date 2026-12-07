@@ -610,6 +610,7 @@ function viewYonetim() {
         <div><label class="sub">Seçenekler</label>
           <label class="sub"><input type="checkbox" id="smtpSecure" style="width:auto"> SSL (465)</label>
           <label class="sub"><input type="checkbox" id="smtpSelf" style="width:auto"> self-signed kabul</label>
+          <label class="sub" title="Kapalıyken TLS sunmayan sunucuya ileti gönderilmez (aynı makinedeki aktarıcı hariç)."><input type="checkbox" id="smtpPlain" style="width:auto"> şifresiz aktarıcıya izin ver (önerilmez)</label>
         </div>
       </div>
       <div class="actions">
@@ -941,6 +942,7 @@ function bindYonetim() {
       if ($('#smtpOn')) $('#smtpOn').checked = Boolean(s.enabled);
       if ($('#smtpSecure')) $('#smtpSecure').checked = Boolean(s.secure);
       if ($('#smtpSelf')) $('#smtpSelf').checked = Boolean(s.allow_self_signed);
+      if ($('#smtpPlain')) $('#smtpPlain').checked = Boolean(s.allow_plaintext);
     })
     .catch(() => {});
 
@@ -957,6 +959,7 @@ function bindYonetim() {
           password: $('#smtpPass').value || undefined,
           secure: $('#smtpSecure').checked,
           allow_self_signed: $('#smtpSelf').checked,
+          allow_plaintext: $('#smtpPlain').checked,
         }),
       });
       toast('SMTP ayarları kaydedildi', 'ok');
@@ -2189,7 +2192,7 @@ function viewGuvenlik() {
           ? `<p class="sub">Doğrulama uygulamanızla giriş yapıyorsunuz. Kapatmak için parolanızı girin.</p>
              <div class="row"><label>Parola</label><input id="tfaPass" type="password"></div>
              <div class="actions"><button class="danger" id="tfaOff">Kapat</button></div>`
-          : `<p class="sub">Kurulumu başlatmak için parolanızı girin.</p>
+          : `<p class="sub">Kurulumu başlatmak için parolanızı girin.${state.user?.sso_linked ? ' Kurumsal hesapla (SSO) son 10 dakika içinde giriş yaptıysanız boş bırakabilirsiniz.' : ''}</p>
              <div class="row"><label>Parola</label><input id="tfaSetupPass" type="password" autocomplete="current-password"></div>
              <div class="actions"><button class="primary" id="tfaStart">Kurulumu başlat</button></div>
              <div id="tfaBox"></div>`

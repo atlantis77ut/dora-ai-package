@@ -72,7 +72,7 @@ server {
 
     # Diğer API uçları: daha geniş, yine de IP başına sınırlı
     location ^~ /api/ {
-        limit_req zone=dora_api burst=60 nodelay;
+        limit_req zone=dora_api burst=120 nodelay;
         limit_req_status 429;
         include /etc/nginx/snippets/dora-proxy.conf;
     }

@@ -72,10 +72,18 @@ export function isBlockedAddress(address, { allowLoopback = false } = {}) {
   // IPv4-eşlemeli (::ffff:a.b.c.d), IPv4-uyumlu (::a.b.c.d) ve NAT64 (64:ff9b::/96)
   const embedded = () => [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255];
   if (zeroPrefix(5) && g[5] === 0xffff) return blockedV4(embedded(), allowLoopback);
+  // SIIT (::ffff:0:a.b.c.d)
+  if (zeroPrefix(4) && g[4] === 0xffff && g[5] === 0) return blockedV4(embedded(), allowLoopback);
+  // 6to4 (2002:aabb:ccdd::/48): gömülü IPv4 ikinci ve üçüncü grupta
+  if (g[0] === 0x2002) return blockedV4([g[1] >> 8, g[1] & 255, g[2] >> 8, g[2] & 255], allowLoopback);
+  // Teredo (2001:0::/32) ve yerel NAT64 (64:ff9b:1::/48): gömülü adres her yere çıkabilir
+  if (g[0] === 0x2001 && g[1] === 0) return true;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return blockedV4(embedded(), allowLoopback);
   if (zeroPrefix(7) && g[7] === 1) return !allowLoopback; // ::1
   if (zeroPrefix(6)) return true; // ::, ::a.b.c.d (eski biçim)
   if ((g[0] & 0xffc0) === 0xfe80) return true; // bağlantı-yerel fe80::/10
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // eski site-yerel fec0::/10
   if ((g[0] & 0xff00) === 0xff00) return true; // çok noktaya yayın
   if (g[0] === 0xfd00 && g[1] === 0x0ec2 && g.slice(2, 7).every((x) => x === 0) && g[7] === 0x254) return true; // AWS IMDS
   return false;
@@ -169,7 +177,9 @@ export function safeFetch(url, { method = 'GET', headers = {}, body, timeoutMs =
           json: async () => JSON.parse(buf.toString('utf8')),
         });
         if (discardBody) {
-          res.resume();
+          // gövde okunmaz: sonsuz/damla akış soketi tutmasın
+          res.destroy();
+          req.destroy();
           return finish(resolve, make(Buffer.alloc(0)));
         }
         const declared = Number(res.headers['content-length'] ?? 0);

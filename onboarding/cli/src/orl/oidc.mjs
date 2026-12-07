@@ -37,8 +37,28 @@ export function assertIdpUrl(value, label = 'issuer') {
 const trimSlash = (v) => String(v ?? '').replace(/\/+$/, '');
 
 /** Keşif belgesini okur (issuer + /.well-known/openid-configuration) ve tutarlılığını denetler. */
+const DISCOVERY_TTL_MS = 10 * 60_000;
+const discoveryCache = new Map(); // issuer → { doc, exp }
+
+export function clearDiscoveryCache() {
+  discoveryCache.clear();
+}
+
 export async function discover(issuer, fetchImpl = oidcFetch) {
   assertIdpUrl(issuer);
+  // önbellek yalnız gerçek istemcide (testler kendi fetch'ini verir)
+  const cacheable = fetchImpl === oidcFetch;
+  const hit = cacheable ? discoveryCache.get(issuer) : null;
+  if (hit && hit.exp > Date.now()) return hit.doc;
+  const doc = await discoverFresh(issuer, fetchImpl);
+  if (cacheable) {
+    if (discoveryCache.size > 20) discoveryCache.clear();
+    discoveryCache.set(issuer, { doc, exp: Date.now() + DISCOVERY_TTL_MS });
+  }
+  return doc;
+}
+
+async function discoverFresh(issuer, fetchImpl) {
   const url = trimSlash(issuer) + '/.well-known/openid-configuration';
   const r = await fetchImpl(url, { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`keşif belgesi alınamadı: HTTP ${r.status}`);

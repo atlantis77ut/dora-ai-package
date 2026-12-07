@@ -146,18 +146,53 @@ function clearFailures(key) {
   attempts.delete(key);
 }
 
+// Başarılı giriş yapılan IP'ler (kullanıcı başına en çok 20, 30 gün). Kullanıcı kilidi
+// (pwu:) bu IP'leri etkilemez: saldırgan bilinen bir yönetici adını kilitleyerek gerçek
+// kullanıcıyı dışarıda bırakamaz. Bellek sınırlı.
+const KNOWN_TTL_MS = 30 * 24 * 3600_000;
+const knownIps = new Map(); // kullanıcı → Map(ip → son başarı)
+
+function rememberIp(uname, ip) {
+  let m = knownIps.get(uname);
+  if (!m) {
+    if (knownIps.size >= MAX_TRACKED) knownIps.delete(knownIps.keys().next().value);
+    m = new Map();
+    knownIps.set(uname, m);
+  }
+  m.delete(ip);
+  m.set(ip, Date.now());
+  if (m.size > 20) m.delete(m.keys().next().value);
+}
+
+function knownIp(uname, ip) {
+  const t = knownIps.get(uname)?.get(ip);
+  return Boolean(t && Date.now() - t < KNOWN_TTL_MS);
+}
+
 function tooMany(res) {
   return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — bir süre sonra tekrar deneyin' });
 }
 
-/** İstemci adresi: X-Real-IP yalnız güvenilir vekilden (yerel ya da --trust-proxy) gelirse kullanılır. */
+/**
+ * İstemci adresi: X-Real-IP yalnız --trust-proxy ile ve istek yerel vekilden gelirse kullanılır.
+ * Başlığı ezmeyen bir vekil ya da vekilsiz kurulumda istemci başlığı taklit edemez.
+ */
 function clientIp(req) {
   const remote = String(req.socket?.remoteAddress ?? '');
-  if (TRUST_PROXY || isLoopback(remote)) {
+  if (TRUST_PROXY && isLoopback(remote)) {
     const real = String(req.headers['x-real-ip'] ?? '').trim();
     if (real && real.length <= 64) return real;
   }
   return remote;
+}
+
+/** URL kökeni (protokol + ad + port); geçersizse boş. */
+function originOf(url) {
+  try {
+    return new URL(String(url ?? '')).origin;
+  } catch {
+    return '';
+  }
 }
 
 function sessionHours() {
@@ -419,7 +454,11 @@ async function runScheduledFetch({ reason = 'manual' } = {}) {
     if (!cfg.endpoint) throw new Error('SIEM adresi tanımlı değil');
     const result = await fetchSiemEvents({ vendor: cfg.vendor, endpoint: cfg.endpoint, token }, { limit: 100 });
     fetched = result.count;
-    for (const s of listSessions().slice(0, 10)) {
+    // etkin oturum önce: çok sayıda yeni oturum açılsa da gerçek oturum taramadan düşmesin
+    const active = loadSettings().active_session;
+    const all = listSessions();
+    const ordered = [...all.filter((x) => x.session_id === active), ...all.filter((x) => x.session_id !== active)];
+    for (const s of ordered.slice(0, 10)) {
       const dir = path.join(SESSIONS, s.session_id);
       const siemFile = path.join(dir, 'siem-events.json');
       writeJson(siemFile, result);
@@ -475,6 +514,7 @@ function smtpConfig() {
     port: Number(s.port) || 587,
     secure: Boolean(s.secure),
     allowSelfSigned: Boolean(s.allow_self_signed),
+    requireTls: !s.allow_plaintext,
     user: s.user ?? '',
     from: s.from ?? '',
     pass: loadSecrets().smtp_pass ?? '',
@@ -834,7 +874,7 @@ async function api(req, res, urlPathRaw, method) {
     const userKey = 'pwu:' + uname;
     // tek IP'den çok sayıda kullanıcı adı (püskürtme): her deneme scrypt maliyeti taşır
     const sprayKey = 'pwip:' + ip;
-    if (throttled(ipKey) || throttled(userKey) || throttled(sprayKey)) return tooMany(res);
+    if (throttled(ipKey) || throttled(sprayKey) || (throttled(userKey) && !knownIp(uname, ip))) return tooMany(res);
     const hours = sessionHours();
     const r = auth.login(body.username, body.password, hours);
     if (!r.ok) {
@@ -846,6 +886,7 @@ async function api(req, res, urlPathRaw, method) {
       return sendJson(res, 401, { ok: false, error: r.error });
     }
     clearFailures(ipKey);
+    rememberIp(uname, ip);
     if (r.otpRequired) {
       return sendJson(res, 200, { ok: true, otp_required: true, challenge: r.challenge });
     }
@@ -1026,8 +1067,10 @@ async function api(req, res, urlPathRaw, method) {
   if (urlPath === '/api/auth/2fa/setup' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
-    // çalınmış bir oturum 2FA'yı kendi cihazına bağlayamasın
-    if (!recheckPassword(body.password)) return;
+    // Çalınmış bir oturum 2FA'yı kendi cihazına bağlayamasın: parola istenir. SSO ile açılan
+    // hesabın parolası yoktur; onun için son 10 dakikadaki giriş yeniden doğrulama sayılır.
+    const recentSso = me.user.sso_linked && !body.password && Date.now() - Number(me.at) < 10 * 60_000;
+    if (!recentSso && !recheckPassword(body.password)) return;
     const secret = generateSecret();
     const r = auth.setPendingTotp(me.user.id, secret);
     if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
@@ -1240,6 +1283,7 @@ async function api(req, res, urlPathRaw, method) {
     if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const body = await readBody(req);
     const s = loadSettings();
+    const prevIssuer = originOf(s.oidc?.issuer);
     s.oidc = {
       enabled: Boolean(body.enabled),
       issuer: String(body.issuer ?? '').slice(0, 300),
@@ -1258,6 +1302,12 @@ async function api(req, res, urlPathRaw, method) {
       }
     }
     saveSettings(s);
+    if (!(typeof body.client_secret === 'string' && body.client_secret.trim()) && prevIssuer && prevIssuer !== originOf(s.oidc.issuer)) {
+      // client_secret yeni issuer'ın token ucuna gönderilmesin: yeniden girilmeli
+      const sec = loadSecrets();
+      delete sec.oidc_client_secret;
+      writeJson(path.join(DATA, 'secrets.json'), sec);
+    }
     if (typeof body.client_secret === 'string' && body.client_secret.trim()) {
       const sec = loadSecrets();
       sec.oidc_client_secret = body.client_secret.trim();
@@ -1320,12 +1370,14 @@ async function api(req, res, urlPathRaw, method) {
     if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const body = await readBody(req);
     const s = loadSettings();
+    const prevSmtpHost = s.smtp?.host ?? '';
     s.smtp = {
       enabled: Boolean(body.enabled),
       host: String(body.host ?? '').slice(0, 200),
       port: Math.max(1, Math.min(65535, Number(body.port) || 587)),
       secure: Boolean(body.secure),
       allow_self_signed: Boolean(body.allow_self_signed),
+      allow_plaintext: Boolean(body.allow_plaintext),
       user: String(body.user ?? '').slice(0, 200),
       from: String(body.from ?? '').slice(0, 200),
     };
@@ -1333,6 +1385,11 @@ async function api(req, res, urlPathRaw, method) {
     if (typeof body.password === 'string' && body.password) {
       const sec = loadSecrets();
       sec.smtp_pass = body.password;
+      writeJson(path.join(DATA, 'secrets.json'), sec);
+    } else if (prevSmtpHost && prevSmtpHost !== s.smtp.host) {
+      // saklı parola yeni (belki saldırganın) sunucusuna gönderilmesin: yeniden girilmeli
+      const sec = loadSecrets();
+      delete sec.smtp_pass;
       writeJson(path.join(DATA, 'secrets.json'), sec);
     }
     auth.audit(me.user.username, 'smtp_update', s.smtp.host);
@@ -1463,8 +1520,14 @@ async function api(req, res, urlPathRaw, method) {
       const s = loadSettings();
       const item = s.integrations.find((i) => i.id === id);
       if (!item) return sendJson(res, 404, { ok: false, error: 'entegrasyon bulunamadı' });
+      const prevOrigin = originOf(item.endpoint);
       item.vendor = String(body.vendor ?? item.vendor ?? '').slice(0, 60);
       item.endpoint = String(body.endpoint ?? item.endpoint ?? '').slice(0, 500);
+      if (typeof body.token !== 'string' && prevOrigin && prevOrigin !== originOf(item.endpoint)) {
+        // saklı token yeni uca (belki saldırganın sunucusuna) gönderilmesin: yeniden girilmeli
+        setSecret(id, '');
+        item.status = 'not_configured';
+      }
       item.auth_type = ['token', 'basic', 'oauth2', 'mtls', 'none'].includes(body.auth_type) ? body.auth_type : item.auth_type;
       if (typeof body.token === 'string') {
         setSecret(id, body.token.trim());

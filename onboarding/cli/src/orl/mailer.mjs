@@ -10,6 +10,11 @@ import tls from 'node:tls';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { guardedLookup, isBlockedHostname, BLOCKED_MESSAGE } from './netguard.mjs';
+
+const MAX_REPLY_LINES = 200;
+// Düz bir posta adresi: boşluk, CR/LF, açılı ayraç yok (SMTP komutuna/başlığa enjeksiyon olmasın)
+const ADDRESS_RE = /^[^\s<>"(),;:\\]+@[^\s<>"(),;:\\]+$/;
 
 const MAX_REPLY = 64 * 1024;
 
@@ -70,6 +75,7 @@ class Session {
     for (;;) {
       const line = await this.readLine(timeoutMs);
       lines.push(line);
+      if (lines.length > MAX_REPLY_LINES) throw new Error('SMTP yanıtı çok uzun');
       if (!/^\d{3}-/.test(line)) break;
     }
     const code = Number(lines[lines.length - 1].slice(0, 3));
@@ -79,10 +85,13 @@ class Session {
 
 function openSocket(cfg) {
   const port = Number(cfg.port) || (cfg.secure ? 465 : 587);
+  // Yerel aktarıcı (localhost) meşrudur; bağlantı-yerel ve bulut meta veri adresleri yasak.
+  if (isBlockedHostname(cfg.host, { allowLoopback: true })) throw new Error(BLOCKED_MESSAGE);
+  const lookup = guardedLookup(true);
   if (cfg.secure) {
-    return tls.connect({ host: cfg.host, port, servername: cfg.host, rejectUnauthorized: cfg.allowSelfSigned ? false : true });
+    return tls.connect({ host: cfg.host, port, servername: cfg.host, lookup, rejectUnauthorized: cfg.allowSelfSigned ? false : true });
   }
-  return net.connect({ host: cfg.host, port });
+  return net.connect({ host: cfg.host, port, lookup });
 }
 
 function isLoopbackHost(host) {
@@ -100,6 +109,8 @@ export async function sendMail(cfg, msg, { timeoutMs = 15000 } = {}) {
   const from = msg.from || cfg.from;
   if (!from) throw new Error('gönderen adresi tanımlı değil');
   if (!msg.to) throw new Error('alıcı adresi yok');
+  if (!ADDRESS_RE.test(String(msg.to))) throw new Error('alıcı adresi geçersiz');
+  if (!ADDRESS_RE.test(String(from))) throw new Error('gönderen adresi geçersiz');
 
   const socket = openSocket(cfg);
   const session = new Session(socket);
@@ -146,6 +157,12 @@ export async function sendMail(cfg, msg, { timeoutMs = 15000 } = {}) {
       // şifreleme öncesi yetenek listesi araya giren tarafından değiştirilmiş olabilir
       caps = r.text.toUpperCase();
       secured = true;
+    }
+
+    // TLS zorunlu (varsayılan): STARTTLS sıyrılırsa sıfırlama bağlantıları düz metin gitmesin.
+    // Yalnız aynı makinedeki aktarıcı ya da yöneticinin açıkça izin verdiği şifresiz aktarıcı hariç.
+    if (!secured && cfg.requireTls !== false && !isLoopbackHost(cfg.host)) {
+      throw new Error('SMTP sunucusu TLS sunmuyor — ileti gönderilmedi (şifresiz aktarıcı için ayarlardan izin verin)');
     }
 
     if (cfg.user) {
