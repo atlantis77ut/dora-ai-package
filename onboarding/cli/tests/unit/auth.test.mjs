@@ -226,3 +226,39 @@ test('auth: çıkış iptali yenilenmiş kopyaları da kapsar', () => {
   assert.equal(store.verify(b.token), null);
   assert.equal(store.verify(refreshed), null, 'aynı sid ile yenilenmiş çerez de geçersiz');
 });
+
+test('auth: bilinen cihaz belirteci yalnız kendi kullanıcısı için geçerli ve oturum sayılmaz', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  store.createUser({ username: 'ali', password: 'Kullanici123', role: 'user' });
+  const dev = store.deviceToken(b.user.id);
+  assert.equal(store.knownDevice(dev, 'ADMIN'), true);
+  assert.equal(store.knownDevice(dev, 'ali'), false, 'başka kullanıcı adı için geçersiz');
+  assert.equal(store.knownDevice(dev + 'x', 'admin'), false, 'imza bozulursa geçersiz');
+  assert.equal(store.knownDevice(b.token, 'admin'), false, 'oturum belirteci cihaz sayılmaz');
+  assert.equal(store.verify(dev), null, 'cihaz belirteci oturum açmaz');
+  store.updateUser(b.user.id, { password: 'YeniParola456' });
+  assert.equal(store.knownDevice(dev, 'admin'), false, 'parola değişince cihaz belirteci geçersiz');
+});
+
+test('auth: SSO işareti yalnız SSO oturumunda ve yenilemede korunur', () => {
+  const store = createAuthStore(tmp());
+  const b = store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  assert.equal(store.verify(b.token).via, undefined);
+  const pw = store.login('admin', 'Yonetici123');
+  assert.equal(store.verify(pw.token).via, undefined, 'parola girişi SSO sayılmaz');
+  const sso = store.startSession(b.user.id);
+  const s = store.verify(sso.token);
+  assert.equal(s.via, 'sso');
+  assert.equal(store.verify(store.refresh(s, 8)).via, 'sso');
+});
+
+test("auth: apostroflu doğrulanmış e-posta mevcut hesaba bağlanır", () => {
+  const store = createAuthStore(tmp());
+  store.bootstrap({ username: 'admin', password: 'Yonetici123' });
+  const u = store.createUser({ username: "o'brien@ornek.local", password: 'Kullanici123', role: 'user' });
+  assert.equal(u.ok, true);
+  const r = store.linkSso({ iss: 'https://idp', sub: 's-ob', email: "O'Brien@ornek.local", emailVerified: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.user.id, u.user.id);
+});

@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -129,7 +130,17 @@ function recordFailure(key, { limit = 5, lockMs = 60_000 } = {}) {
   if (!rec || (rec.until <= now && now - rec.last > FORGET_MS)) rec = { count: 0, strikes: 0, last: now, until: 0 };
   if (!attempts.has(key) && attempts.size >= MAX_TRACKED) {
     for (const [k, r] of attempts) if (r.until <= now && now - r.last > 60_000) attempts.delete(k);
-    if (attempts.size >= MAX_TRACKED) attempts.delete(attempts.keys().next().value);
+    if (attempts.size >= MAX_TRACKED) {
+      // etkin kilitler en son atılır: sahte adreslerle doldurulan tablo kullanıcı kilidini silmesin
+      let victim = null;
+      for (const [k, r] of attempts) {
+        if (r.until <= now) {
+          victim = k;
+          break;
+        }
+      }
+      attempts.delete(victim ?? attempts.keys().next().value);
+    }
   }
   rec.last = now;
   rec.count += 1;
@@ -146,42 +157,21 @@ function clearFailures(key) {
   attempts.delete(key);
 }
 
-// Başarılı giriş yapılan IP'ler (kullanıcı başına en çok 20, 30 gün). Kullanıcı kilidi
-// (pwu:) bu IP'leri etkilemez: saldırgan bilinen bir yönetici adını kilitleyerek gerçek
-// kullanıcıyı dışarıda bırakamaz. Bellek sınırlı.
-const KNOWN_TTL_MS = 30 * 24 * 3600_000;
-const knownIps = new Map(); // kullanıcı → Map(ip → son başarı)
-
-function rememberIp(uname, ip) {
-  let m = knownIps.get(uname);
-  if (!m) {
-    if (knownIps.size >= MAX_TRACKED) knownIps.delete(knownIps.keys().next().value);
-    m = new Map();
-    knownIps.set(uname, m);
-  }
-  m.delete(ip);
-  m.set(ip, Date.now());
-  if (m.size > 20) m.delete(m.keys().next().value);
-}
-
-function knownIp(uname, ip) {
-  const t = knownIps.get(uname)?.get(ip);
-  return Boolean(t && Date.now() - t < KNOWN_TTL_MS);
-}
 
 function tooMany(res) {
   return sendJson(res, 429, { ok: false, error: 'çok fazla deneme — bir süre sonra tekrar deneyin' });
 }
 
 /**
- * İstemci adresi: X-Real-IP yalnız --trust-proxy ile ve istek yerel vekilden gelirse kullanılır.
- * Başlığı ezmeyen bir vekil ya da vekilsiz kurulumda istemci başlığı taklit edemez.
+ * İstemci adresi: X-Forwarded-Proto ile aynı güven modeli — X-Real-IP yalnız aynı makinedeki
+ * vekilden (loopback) ya da --trust-proxy ile (başka makinedeki vekil) kullanılır. Vekil başlığı
+ * `$remote_addr` ile ezmelidir (deploy/nginx şablonu ezer); uygulama vekil dışından erişilemez olmalı.
  */
 function clientIp(req) {
   const remote = String(req.socket?.remoteAddress ?? '');
-  if (TRUST_PROXY && isLoopback(remote)) {
+  if (TRUST_PROXY || isLoopback(remote)) {
     const real = String(req.headers['x-real-ip'] ?? '').trim();
-    if (real && real.length <= 64) return real;
+    if (net.isIP(real)) return real;
   }
   return remote;
 }
@@ -806,6 +796,13 @@ function setCookie(res, req, token, maxAge = 8 * 3600) {
   res.setHeader('Set-Cookie', sessionCookie(req, token, maxAge));
 }
 
+const DEVICE_COOKIE = 'dora_device';
+
+function deviceCookie(req, token) {
+  const secure = isHttps(req) ? '; Secure' : '';
+  return `${DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/api/auth/login; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 3600}${secure}`;
+}
+
 function clearCookie(res, req = {}) {
   const secure = isHttps(req) ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
@@ -874,7 +871,10 @@ async function api(req, res, urlPathRaw, method) {
     const userKey = 'pwu:' + uname;
     // tek IP'den çok sayıda kullanıcı adı (püskürtme): her deneme scrypt maliyeti taşır
     const sprayKey = 'pwip:' + ip;
-    if (throttled(ipKey) || throttled(sprayKey) || (throttled(userKey) && !knownIp(uname, ip))) return tooMany(res);
+    // kullanıcı kilidi, daha önce parolası doğru girilmiş cihazı (imzalı çerez) etkilemez
+    if (throttled(ipKey) || throttled(sprayKey) || (throttled(userKey) && !auth.knownDevice(parseCookies(req)[DEVICE_COOKIE], uname))) {
+      return tooMany(res);
+    }
     const hours = sessionHours();
     const r = auth.login(body.username, body.password, hours);
     if (!r.ok) {
@@ -886,11 +886,13 @@ async function api(req, res, urlPathRaw, method) {
       return sendJson(res, 401, { ok: false, error: r.error });
     }
     clearFailures(ipKey);
-    rememberIp(uname, ip);
+    const dev = auth.deviceToken(r.user.id);
+    const device = dev ? [deviceCookie(req, dev)] : [];
     if (r.otpRequired) {
+      if (device.length) res.setHeader('Set-Cookie', device);
       return sendJson(res, 200, { ok: true, otp_required: true, challenge: r.challenge });
     }
-    setCookie(res, req, r.token, hours * 3600);
+    res.setHeader('Set-Cookie', [sessionCookie(req, r.token, hours * 3600), ...device]);
     return sendJson(res, 200, { ok: true, user: r.user });
   }
 
@@ -1068,8 +1070,8 @@ async function api(req, res, urlPathRaw, method) {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
     // Çalınmış bir oturum 2FA'yı kendi cihazına bağlayamasın: parola istenir. SSO ile açılan
-    // hesabın parolası yoktur; onun için son 10 dakikadaki giriş yeniden doğrulama sayılır.
-    const recentSso = me.user.sso_linked && !body.password && Date.now() - Number(me.at) < 10 * 60_000;
+    // hesabın parolası yoktur; onun için son 10 dakikada SSO ile açılmış oturum yeniden doğrulama sayılır.
+    const recentSso = me.via === 'sso' && me.user.sso_linked && !body.password && Date.now() - Number(me.at) < 10 * 60_000;
     if (!recentSso && !recheckPassword(body.password)) return;
     const secret = generateSecret();
     const r = auth.setPendingTotp(me.user.id, secret);
@@ -1283,7 +1285,7 @@ async function api(req, res, urlPathRaw, method) {
     if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const body = await readBody(req);
     const s = loadSettings();
-    const prevIssuer = originOf(s.oidc?.issuer);
+    const prevIssuer = String(s.oidc?.issuer ?? '').replace(/\/+$/, '');
     s.oidc = {
       enabled: Boolean(body.enabled),
       issuer: String(body.issuer ?? '').slice(0, 300),
@@ -1302,8 +1304,9 @@ async function api(req, res, urlPathRaw, method) {
       }
     }
     saveSettings(s);
-    if (!(typeof body.client_secret === 'string' && body.client_secret.trim()) && prevIssuer && prevIssuer !== originOf(s.oidc.issuer)) {
-      // client_secret yeni issuer'ın token ucuna gönderilmesin: yeniden girilmeli
+    if (!(typeof body.client_secret === 'string' && body.client_secret.trim()) && prevIssuer !== s.oidc.issuer.replace(/\/+$/, '')) {
+      // client_secret yeni issuer'ın token ucuna gönderilmesin (aynı sunucudaki başka tenant/realm
+      // dahil): yeniden girilmeli
       const sec = loadSecrets();
       delete sec.oidc_client_secret;
       writeJson(path.join(DATA, 'secrets.json'), sec);
@@ -1386,7 +1389,7 @@ async function api(req, res, urlPathRaw, method) {
       const sec = loadSecrets();
       sec.smtp_pass = body.password;
       writeJson(path.join(DATA, 'secrets.json'), sec);
-    } else if (prevSmtpHost && prevSmtpHost !== s.smtp.host) {
+    } else if (prevSmtpHost.trim().toLowerCase() !== s.smtp.host.trim().toLowerCase()) {
       // saklı parola yeni (belki saldırganın) sunucusuna gönderilmesin: yeniden girilmeli
       const sec = loadSecrets();
       delete sec.smtp_pass;
@@ -1520,10 +1523,12 @@ async function api(req, res, urlPathRaw, method) {
       const s = loadSettings();
       const item = s.integrations.find((i) => i.id === id);
       if (!item) return sendJson(res, 404, { ok: false, error: 'entegrasyon bulunamadı' });
-      const prevOrigin = originOf(item.endpoint);
+      const prevEndpoint = String(item.endpoint ?? '');
+      const prevOrigin = originOf(prevEndpoint);
       item.vendor = String(body.vendor ?? item.vendor ?? '').slice(0, 60);
       item.endpoint = String(body.endpoint ?? item.endpoint ?? '').slice(0, 500);
-      if (typeof body.token !== 'string' && prevOrigin && prevOrigin !== originOf(item.endpoint)) {
+      // önceki uç boş ya da geçersizse kökeni bilinmez: herhangi bir değişiklik sırrı düşürür
+      if (typeof body.token !== 'string' && item.endpoint !== prevEndpoint && (!prevOrigin || prevOrigin !== originOf(item.endpoint))) {
         // saklı token yeni uca (belki saldırganın sunucusuna) gönderilmesin: yeniden girilmeli
         setSecret(id, '');
         item.status = 'not_configured';

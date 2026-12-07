@@ -180,9 +180,10 @@ giriş uçlarına hız sınırı koyar ve uygulamayı yerel arayüze çeker.
 Düz HTTP ile devam ederseniz §4'teki `HOST=0.0.0.0` + ufw adımlarıyla yalnız iç ağa açın.
 SMTP için de TLS gerekir (ayrıntı: [`EPOSTA.md`](EPOSTA.md)).
 
-Giriş deneme sınırları istemci IP'sine göre çalışır. nginx arkasında uygulama `--trust-proxy`
-ile başlatılmalıdır (install-tls.mjs bunu yapar); aksi hâlde tüm istekler vekilin adresinden
-gelmiş sayılır.
+Giriş deneme sınırları istemci IP'sine göre çalışır. Aynı makinedeki nginx'in `X-Real-IP`
+başlığı kullanılır; vekil başka bir makinedeyse uygulama `--trust-proxy` ile başlatılmalıdır,
+aksi hâlde tüm istekler vekilin adresinden gelmiş sayılır. Her iki durumda vekil başlığı
+`$remote_addr` ile ezmelidir (`deploy/nginx/dora-proxy.conf` ezer).
 
 ---
 

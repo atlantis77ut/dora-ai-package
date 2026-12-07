@@ -172,8 +172,8 @@ Başarısızsa adres çubuğunda `#giris=<sebep>` görünür.
 - SSO ile açılan hesabın bilinen bir parolası yoktur. Uygulamanın iki adımlı doğrulamasını
   açmak parola ister; bu hesaplar için **son 10 dakika içindeki SSO girişi** yeniden doğrulama
   sayılır (parola alanı boş bırakılır).
-- Issuer'ın kökeni değiştirilip client secret yeniden girilmezse saklı secret silinir (yeni
-  issuer'ın token ucuna gönderilmesin).
+- Issuer değiştirilip (aynı sunucudaki başka tenant/realm dahil) client secret yeniden
+  girilmezse saklı secret silinir (yeni issuer'ın token ucuna gönderilmesin).
 
 ---
 

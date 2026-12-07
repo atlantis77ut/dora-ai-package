@@ -54,7 +54,7 @@ ve giderildi.
 | Dış veri alımı | `session.json`, `ingest-log.json` vb. ayrılmış adlar ve sembolik bağlantılar reddedilir |
 | SMTP | TLS zorunlu (varsayılan; `localhost` ve açık izin hariç); STARTTLS sonrası yetenekler yeniden okunur; şifresiz bağlantıda kimlik bilgisi gönderilmez; adres doğrulama; meta veri adresi yasak |
 | Sırlar | SIEM/entegrasyon ucu, OIDC issuer ya da SMTP sunucusu değişince saklı token/secret/parola yeniden girilmeden kullanılmaz |
-| Vekil | `X-Real-IP` yalnız `--trust-proxy` ile ve yerel vekilden gelirse kullanılır |
+| Vekil | `X-Real-IP` yalnız geçerli bir IP ise ve aynı makinedeki vekilden (loopback) ya da `--trust-proxy` ile gelirse kullanılır; vekil başlığı `$remote_addr` ile ezer |
 | Denetim CSV | `= + - @` ile başlayan hücreler formül olarak çalışmaz |
 | Hata iletileri | Dosya sistemi/program hataları istemciye ayrıntı vermez (500 `sunucu hatası`) |
 | Dağıtım | Servis varsayılanı `HOST=127.0.0.1`; kod `root`, veri `dora`; yedek zip `0600`; Actions SHA'ya sabit; compose `ajv-cli@5.0.0`, root değil |
@@ -104,8 +104,8 @@ satır içi stil yalnızca yerleşim amaçlı olduğu için `style-src 'unsafe-i
 |---|---|---|---|
 | 1 | **TLS yok** | Uygulama ters vekil arkasında çalışacak şekilde tasarlandı | nginx/Caddy + sertifika; `Secure` çerez o zaman devreye girer |
 | 2 | API anahtarları diskte düz metin (`secrets.json`, `0600`) | Bağımlılıksız kalmak için KMS/HSM entegrasyonu yok | Üretimde dosya sistemi şifreleme veya KMS |
-| 3 | Deneme sayaçları ve "bilinen IP" listesi bellekte; servis yeniden başlayınca sıfırlanır | Bağımlılıksız, tek süreç | Vekilde `limit_req` (install-tls.mjs kurar) |
-| 4 | Kullanıcı başına kilit (20 hata → 5 dk, artan) | Dağıtık parola denemesine karşı gerekli; son 30 günde başarılı giriş yapılan IP'ler kilitten etkilenmez | İzleme: `login_failed` kayıtları |
+| 3 | Deneme sayaçları bellekte; servis yeniden başlayınca sıfırlanır | Bağımlılıksız, tek süreç | Vekilde `limit_req` (install-tls.mjs kurar) |
+| 4 | Kullanıcı başına kilit (20 hata → 5 dk, artan) | Dağıtık parola denemesine karşı gerekli; parolası daha önce doğru girilmiş tarayıcı (imzalı `dora_device` çerezi, 30 gün; parola değişince geçersiz) kilitten etkilenmez; deneme tablosu dolduğunda etkin kilitler en son atılır | İzleme: `login_failed` kayıtları |
 | 5 | — | Giderildi: genel hata iletisi | — |
 | 6 | SSRF koruması özel IP'lere (RFC1918, CGNAT, ULA) izin verir | Şirket içi SIEM/IdP özel IP'de çalışır; uçları yalnız yönetici tanımlar | Vekil katmanında çıkış filtresi |
 | 7 | XSS taraması sezgisel (28 `innerHTML` satırı işaretlendi) | Tüm kullanıcı verisi `esc()` ile kaçırılıyor; işaretlenenler sayı/tarih/sınıf adı ifadeleri | Kod incelemesi yapıldı, gerçek bulgu yok |

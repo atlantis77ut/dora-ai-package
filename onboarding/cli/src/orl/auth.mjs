@@ -19,6 +19,7 @@ const SESSION_TTL_S = 8 * 3600;
 /** Yenilemeyle uzatılsa da bir oturum ilk girişten bu süreyi aşamaz. */
 export const SESSION_ABSOLUTE_MAX_MS = 7 * 24 * 3600 * 1000;
 const OTP_CHALLENGE_MS = 5 * 60 * 1000;
+const DEVICE_TTL_MS = 30 * 24 * 3600 * 1000;
 export const MIN_PASSWORD = 8;
 export const COOKIE = 'dora_session';
 
@@ -81,7 +82,23 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    // Windows: hedefi açık tutan bir süreç (virüs tarayıcı, yedekleme) rename'i kısa süre engelleyebilir
+    for (let i = 0; ; i++) {
+      try {
+        fs.renameSync(tmp, file);
+        return;
+      } catch (e) {
+        if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e?.code)) {
+          try {
+            fs.unlinkSync(tmp);
+          } catch {
+            /* yok */
+          }
+          throw e;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (i + 1));
+      }
+    }
   }
 
   function saveUsers(list) {
@@ -158,10 +175,30 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     }
   }
 
-  function sessionToken(u, { hours = 8, sid = crypto.randomBytes(16).toString('base64url'), at = Date.now() } = {}) {
+  /** via: 'sso' — oturum SSO ile açıldı (yenilemede korunur). */
+  function sessionToken(u, { hours = 8, sid = crypto.randomBytes(16).toString('base64url'), at = Date.now(), via } = {}) {
     const ttl = Math.max(1, Math.min(168, Number(hours) || 8)) * 3600 * 1000;
     const exp = Math.min(Date.now() + ttl, at + SESSION_ABSOLUTE_MAX_MS);
-    return sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), sid, at, exp });
+    return sign({ uid: u.id, role: u.role, pv: u.hash.slice(0, 8), sid, at, exp, ...(via === 'sso' ? { via: 'sso' } : {}) });
+  }
+
+  /**
+   * Bilinen cihaz: parolası doğru girilmiş tarayıcıya verilen imzalı çerez (30 gün). Kullanıcı
+   * başına kilit bu cihazları etkilemez; saldırgan bilinen bir adı kilitleyerek gerçek kullanıcıyı
+   * dışarıda bırakamaz. Oturum değildir (verify `stage` taşıyan belirteci reddeder). Parola
+   * değişince geçersizleşir (eski parolayla alınmış çerez yeni parolanın denenmesinde muaf kalmasın).
+   */
+  function deviceToken(uid) {
+    const u = users().find((x) => x.id === uid);
+    if (!u) return null;
+    return sign({ uid, stage: 'device', pv: u.hash.slice(0, 8), exp: Date.now() + DEVICE_TTL_MS });
+  }
+
+  function knownDevice(token, username) {
+    const p = unsign(String(token ?? ''));
+    if (!p || p.stage !== 'device' || !(p.exp >= Date.now())) return false;
+    const u = users().find((x) => x.id === p.uid);
+    return Boolean(u && p.pv === u.hash.slice(0, 8) && u.username.toLowerCase() === String(username ?? '').toLowerCase());
   }
 
   function verify(token) {
@@ -192,8 +229,8 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
   // ── iki adımlı giriş meydan okuması ────────────────────
   const usedChallenges = new Map(); // jti → exp (tek kullanımlık)
 
-  function otpChallenge(uid) {
-    return sign({ uid, stage: 'otp', jti: crypto.randomBytes(12).toString('base64url'), exp: Date.now() + OTP_CHALLENGE_MS });
+  function otpChallenge(uid, via) {
+    return sign({ uid, stage: 'otp', jti: crypto.randomBytes(12).toString('base64url'), exp: Date.now() + OTP_CHALLENGE_MS, ...(via === 'sso' ? { via: 'sso' } : {}) });
   }
 
   /** Meydan okuma imzalı ve süresi geçerliyse kullanıcı kimliğini döner (tüketmez). */
@@ -279,7 +316,7 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     if (!session?.sid || !Number.isFinite(session.at)) return null;
     const u = users().find((x) => x.id === session.uid);
     if (!u) return null;
-    return sessionToken(u, { hours, sid: session.sid, at: session.at });
+    return sessionToken(u, { hours, sid: session.sid, at: session.at, via: session.via });
   }
 
   /** Doğrulanmış bir dış kimlik (SSO) için yeni oturum; TOTP açıksa önce kod istenir. */
@@ -287,10 +324,10 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     const list = users();
     const u = list.find((x) => x.id === uid);
     if (!u) return { ok: false, error: 'kullanıcı yok' };
-    if (u.totp_enabled) return { ok: true, otpRequired: true, challenge: otpChallenge(u.id) };
+    if (u.totp_enabled) return { ok: true, otpRequired: true, challenge: otpChallenge(u.id, 'sso') };
     u.last_login = new Date().toISOString();
     saveUsers(list);
-    return { ok: true, token: sessionToken(u, { hours }), user: publicUser(u) };
+    return { ok: true, token: sessionToken(u, { hours, via: 'sso' }), user: publicUser(u) };
   }
 
   /**
@@ -309,7 +346,7 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     const mail = String(email ?? '').trim().toLowerCase();
     // e-posta yalnız düz bir adresse ve doğrulanmışsa (ya da IdP iddia göndermiyor ve yönetici güveniyorsa)
     // kullanılır; boşluk/CRLF içeren değer kullanıcı adına ve e-posta başlıklarına girmez
-    const mailTrusted = /^[^\s<>"'(),;:\\]+@[^\s<>"'(),;:\\]+$/.test(mail) &&
+    const mailTrusted = /^[^\s<>"(),;:\\]+@[^\s<>"(),;:\\]+$/.test(mail) &&
       (emailVerified === true || (trustEmail === true && emailVerified === undefined));
     if (mailTrusted) {
       u = list.find((x) => x.username.toLowerCase() === mail);
@@ -421,7 +458,7 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     u.last_login = new Date().toISOString();
     saveUsers(list);
     audit(u.username, 'login');
-    return { ok: true, token: sessionToken(u, { hours }), user: publicUser(u) };
+    return { ok: true, token: sessionToken(u, { hours, via: p.via }), user: publicUser(u) };
   }
 
   // ── kullanıcı yönetimi ─────────────────────────────────
@@ -509,6 +546,8 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     verify,
     refresh,
     revoke,
+    deviceToken,
+    knownDevice,
     startSession,
     linkSso,
     setPendingTotp,
