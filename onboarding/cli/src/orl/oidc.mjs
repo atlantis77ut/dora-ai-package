@@ -72,7 +72,7 @@ async function discoverFresh(issuer, fetchImpl) {
   return doc;
 }
 
-export function buildAuthUrl(cfg, { state, nonce, discovery }) {
+export function buildAuthUrl(cfg, { state, nonce, codeChallenge, discovery }) {
   const base = discovery?.authorization_endpoint ?? String(cfg.authorization_endpoint ?? '');
   if (!base) throw new Error('authorization_endpoint yok');
   const u = new URL(base);
@@ -82,18 +82,24 @@ export function buildAuthUrl(cfg, { state, nonce, discovery }) {
   u.searchParams.set('scope', cfg.scopes ?? 'openid email profile');
   u.searchParams.set('state', state);
   u.searchParams.set('nonce', nonce);
+  if (codeChallenge) {
+    u.searchParams.set('code_challenge', codeChallenge);
+    u.searchParams.set('code_challenge_method', 'S256');
+  }
   return u.toString();
 }
 
 export async function exchangeCode(cfg, code, fetchImpl = oidcFetch) {
   assertIdpUrl(cfg.token_endpoint, 'token_endpoint');
-  const body = new URLSearchParams({
+  const params = {
     grant_type: 'authorization_code',
     code,
     redirect_uri: cfg.redirect_uri,
     client_id: cfg.client_id,
-    client_secret: cfg.client_secret,
-  });
+  };
+  if (cfg.client_secret) params.client_secret = cfg.client_secret;
+  if (cfg.code_verifier) params.code_verifier = cfg.code_verifier;
+  const body = new URLSearchParams(params);
   const r = await fetchImpl(cfg.token_endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
@@ -164,7 +170,9 @@ export function verifyIdToken(idToken, jwks, { issuer, clientId, nonce, now = Da
   }
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (clientId && !aud.includes(clientId)) return { valid: false, reason: 'audience', claims };
+  if (clientId && aud.length > 1 && claims.azp !== clientId) return { valid: false, reason: 'azp', claims };
   if (!claims.exp || claims.exp * 1000 < now) return { valid: false, reason: 'suresi_dolmus', claims };
+  if (claims.nbf !== undefined && Number(claims.nbf) * 1000 > now + 60_000) return { valid: false, reason: 'henuz_gecerli_degil', claims };
   // beklenen nonce verildiyse token'da bulunmalı ve eşit olmalı
   if (nonce && claims.nonce !== nonce) return { valid: false, reason: 'nonce', claims };
 
@@ -172,10 +180,12 @@ export function verifyIdToken(idToken, jwks, { issuer, clientId, nonce, now = Da
 }
 
 export function makeState(secret, ttlMs = 10 * 60 * 1000) {
-  const payload = { nonce: crypto.randomBytes(16).toString('base64url'), exp: Date.now() + ttlMs };
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const payload = { nonce: crypto.randomBytes(16).toString('base64url'), verifier, exp: Date.now() + ttlMs };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
-  return { state: `${body}.${sig}`, nonce: payload.nonce };
+  return { state: `${body}.${sig}`, nonce: payload.nonce, codeChallenge };
 }
 
 export function verifyState(secret, state) {

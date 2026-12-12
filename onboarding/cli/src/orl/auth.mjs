@@ -22,6 +22,7 @@ const OTP_CHALLENGE_MS = 5 * 60 * 1000;
 const DEVICE_TTL_MS = 30 * 24 * 3600 * 1000;
 export const MIN_PASSWORD = 8;
 export const COOKIE = 'dora_session';
+export const VALID_ROLES = ['admin', 'user', 'auditor'];
 
 // Bilinmeyen kullanıcı adında da aynı scrypt maliyeti ödensin (kullanıcı adı zamanlamayla sızmasın).
 const DUMMY = hashPassword('dummy-password-for-timing', '00000000000000000000000000000000');
@@ -38,6 +39,30 @@ export function verifyPassword(password, salt, hash) {
   } catch {
     return false;
   }
+}
+
+/** Olay döngüsünü kilitlemeden (libuv havuzunda) parola özeti üretir. */
+export function hashPasswordAsync(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(password), salt, 32, SCRYPT, (err, derived) => {
+      if (err) return reject(err);
+      resolve({ salt, hash: derived.toString('hex') });
+    });
+  });
+}
+
+/** Olay döngüsünü kilitlemeden parola doğrular. */
+export function verifyPasswordAsync(password, salt, hash) {
+  return new Promise((resolve) => {
+    crypto.scrypt(String(password), salt, 32, SCRYPT, (err, derived) => {
+      if (err) return resolve(false);
+      try {
+        resolve(crypto.timingSafeEqual(derived, Buffer.from(hash, 'hex')));
+      } catch {
+        resolve(false);
+      }
+    });
+  });
 }
 
 /** Denetim kaydı alanı: satır/sekme kaydırma ve kontrol karakterleri temizlenir. */
@@ -119,10 +144,26 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
   }
 
   function audit(user, action, target = '') {
-    const line = `${new Date().toISOString()}\t${auditField(user ?? '-', 80)}\t${auditField(action, 60)}\t${auditField(target)}\n`;
+    const at = new Date().toISOString();
+    const u = auditField(user ?? '-', 80);
+    const a = auditField(action, 60);
+    const t = auditField(target);
+    const line = `${at}\t${u}\t${a}\t${t}\n`;
     try {
       fs.mkdirSync(dataDir, { recursive: true });
+      const maxBytes = Math.max(1024, Number(process.env.DORA_AUDIT_MAX_BYTES) || 10 * 1024 * 1024);
+      try {
+        if (fs.existsSync(AUDIT) && fs.statSync(AUDIT).size >= maxBytes) {
+          const stamp = at.replace(/[:.]/g, '-');
+          fs.renameSync(AUDIT, path.join(dataDir, `audit.${stamp}.log`));
+        }
+      } catch {
+        /* döndürme başarısızsa mevcut dosyaya eklemeye devam */
+      }
       fs.appendFileSync(AUDIT, line, { mode: 0o600 });
+      if (process.env.DORA_AUDIT_STDOUT === '1') {
+        process.stdout.write(JSON.stringify({ type: 'audit', at, user: u, action: a, target: t }) + '\n');
+      }
     } catch {
       /* denetim yazılamazsa akış durmasın */
     }
@@ -226,6 +267,15 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     return verifyPassword(password, u.salt, u.hash);
   }
 
+  async function checkPasswordAsync(uid, password) {
+    const u = users().find((x) => x.id === uid);
+    if (!u) {
+      await verifyPasswordAsync(password, DUMMY.salt, DUMMY.hash);
+      return false;
+    }
+    return verifyPasswordAsync(password, u.salt, u.hash);
+  }
+
   // ── iki adımlı giriş meydan okuması ────────────────────
   const usedChallenges = new Map(); // jti → exp (tek kullanımlık)
 
@@ -238,6 +288,25 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     const p = unsign(String(token ?? ''));
     if (!p || p.stage !== 'otp' || !p.jti || !(p.exp >= Date.now()) || usedChallenges.has(p.jti)) return null;
     return p.uid;
+  }
+
+  async function loginAsync(username, password, hours = 8) {
+    const list = users();
+    const u = list.find((x) => x.username.toLowerCase() === String(username ?? '').toLowerCase());
+    if (!u) {
+      await verifyPasswordAsync(password, DUMMY.salt, DUMMY.hash);
+      return { ok: false, error: 'kullanıcı adı veya parola hatalı' };
+    }
+    if (!(await verifyPasswordAsync(password, u.salt, u.hash))) {
+      return { ok: false, error: 'kullanıcı adı veya parola hatalı' };
+    }
+    if (u.totp_enabled) {
+      return { ok: true, otpRequired: true, challenge: otpChallenge(u.id), user: publicUser(u) };
+    }
+    u.last_login = new Date().toISOString();
+    saveUsers(list);
+    audit(u.username, 'login');
+    return { ok: true, token: sessionToken(u, { hours }), user: publicUser(u) };
   }
 
   function login(username, password, hours = 8) {
@@ -272,6 +341,43 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
       fs.writeFileSync(SETUP, crypto.randomBytes(18).toString('base64url') + '\n', { mode: 0o600 });
     }
     return fs.readFileSync(SETUP, 'utf8').trim();
+  }
+
+  async function bootstrapAsync({ username, password, name, setup_token: setupToken }) {
+    if (users().length) return { ok: false, error: 'kurulum zaten yapılmış' };
+    if (requireSetupToken) {
+      let expected = '';
+      try {
+        expected = fs.readFileSync(SETUP, 'utf8').trim();
+      } catch {
+        return { ok: false, error: 'kurulum anahtarı yok — sunucuyu yeniden başlatın' };
+      }
+      if (!expected || !safeEqual(String(setupToken ?? '').trim(), expected)) {
+        return { ok: false, error: 'kurulum anahtarı hatalı' };
+      }
+    }
+    if (!String(username ?? '').trim() || String(password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` };
+    }
+    const { salt, hash } = await hashPasswordAsync(password);
+    const u = {
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
+      username: String(username).trim().slice(0, 40),
+      name: String(name ?? username).trim().slice(0, 80),
+      role: 'admin',
+      salt,
+      hash,
+      created_at: new Date().toISOString(),
+      last_login: null,
+    };
+    saveUsers([u]);
+    try {
+      fs.unlinkSync(SETUP);
+    } catch {
+      /* yok */
+    }
+    audit(u.username, 'bootstrap', 'ilk yönetici');
+    return { ok: true, token: sessionToken(u, { hours: SESSION_TTL_S / 3600 }), user: publicUser(u) };
   }
 
   function bootstrap({ username, password, name, setup_token: setupToken }) {
@@ -466,12 +572,37 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     if (!String(username ?? '').trim() || String(password ?? '').length < MIN_PASSWORD) {
       return { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` };
     }
-    if (!['admin', 'user'].includes(role)) return { ok: false, error: 'rol admin veya user olmalı' };
+    if (!VALID_ROLES.includes(role)) return { ok: false, error: 'rol admin, user veya auditor olmalı' };
     const list = users();
     if (list.some((x) => x.username.toLowerCase() === String(username).trim().toLowerCase())) {
       return { ok: false, error: 'bu kullanıcı adı zaten var' };
     }
     const { salt, hash } = hashPassword(password);
+    const u = {
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
+      username: String(username).trim().slice(0, 40),
+      name: String(name ?? username).trim().slice(0, 80),
+      role,
+      salt,
+      hash,
+      created_at: new Date().toISOString(),
+      last_login: null,
+    };
+    list.push(u);
+    saveUsers(list);
+    return { ok: true, user: publicUser(u) };
+  }
+
+  async function createUserAsync({ username, password, name, role }) {
+    if (!String(username ?? '').trim() || String(password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` };
+    }
+    if (!VALID_ROLES.includes(role)) return { ok: false, error: 'rol admin, user veya auditor olmalı' };
+    const list = users();
+    if (list.some((x) => x.username.toLowerCase() === String(username).trim().toLowerCase())) {
+      return { ok: false, error: 'bu kullanıcı adı zaten var' };
+    }
+    const { salt, hash } = await hashPasswordAsync(password);
     const u = {
       id: 'usr-' + crypto.randomBytes(8).toString('hex'),
       username: String(username).trim().slice(0, 40),
@@ -494,7 +625,7 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     if (patch.password !== undefined && String(patch.password ?? '').length < MIN_PASSWORD) {
       return { ok: false, error: `parola en az ${MIN_PASSWORD} karakter` };
     }
-    if (patch.role && ['admin', 'user'].includes(patch.role) && patch.role !== u.role) {
+    if (patch.role && VALID_ROLES.includes(patch.role) && patch.role !== u.role) {
       if (u.role === 'admin' && list.filter((x) => x.role === 'admin').length === 1) {
         return { ok: false, error: 'son yöneticinin rolü değiştirilemez' };
       }
@@ -503,6 +634,29 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     if (patch.name) u.name = String(patch.name).slice(0, 80);
     if (patch.password !== undefined) {
       const { salt, hash } = hashPassword(patch.password);
+      u.salt = salt;
+      u.hash = hash;
+    }
+    saveUsers(list);
+    return { ok: true, user: publicUser(u) };
+  }
+
+  async function updateUserAsync(id, patch) {
+    const list = users();
+    const u = list.find((x) => x.id === id);
+    if (!u) return { ok: false, error: 'kullanıcı yok' };
+    if (patch.password !== undefined && String(patch.password ?? '').length < MIN_PASSWORD) {
+      return { ok: false, error: `parola en az ${MIN_PASSWORD} karakter` };
+    }
+    if (patch.role && VALID_ROLES.includes(patch.role) && patch.role !== u.role) {
+      if (u.role === 'admin' && list.filter((x) => x.role === 'admin').length === 1) {
+        return { ok: false, error: 'son yöneticinin rolü değiştirilemez' };
+      }
+      u.role = patch.role;
+    }
+    if (patch.name) u.name = String(patch.name).slice(0, 80);
+    if (patch.password !== undefined) {
+      const { salt, hash } = await hashPasswordAsync(patch.password);
       u.salt = salt;
       u.hash = hash;
     }
@@ -536,12 +690,17 @@ export function createAuthStore(dataDir, { requireSetupToken = false } = {}) {
     users: () => users().map(publicUser),
     hasUsers: () => users().length > 0,
     login,
+    loginAsync,
     checkPassword,
+    checkPasswordAsync,
     challengeUser,
     ensureSetupToken,
     bootstrap,
+    bootstrapAsync,
     createUser,
+    createUserAsync,
     updateUser,
+    updateUserAsync,
     removeUser,
     verify,
     refresh,

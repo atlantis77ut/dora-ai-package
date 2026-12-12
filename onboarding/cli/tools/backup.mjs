@@ -22,6 +22,44 @@ import { zipStore, unzipStore, sha256 } from '../src/orl/evidence.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const FORMAT = 'dora-backup-v1';
+const ENC_MAGIC = Buffer.from('DORA-ENC-v1\n', 'utf8');
+
+/** AES-256-GCM + scrypt ile tamponu şifreler (sıfır bağımlılık). */
+export function encryptBackupBuffer(plainBuf, passphrase) {
+  const pass = String(passphrase ?? '');
+  if (!pass) throw new Error('şifreleme parolası boş olamaz');
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(pass, salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([ENC_MAGIC, salt, iv, tag, enc]);
+}
+
+/** DORA-ENC-v1 biçimindeki şifreli yedeği çözer; düz ZIP ise olduğu gibi döner. */
+export function decryptBackupBuffer(rawBuf, passphrase) {
+  if (rawBuf.length < ENC_MAGIC.length || !rawBuf.subarray(0, ENC_MAGIC.length).equals(ENC_MAGIC)) {
+    return rawBuf;
+  }
+  const pass = String(passphrase ?? '');
+  if (!pass) throw new Error('şifreli yedek için parola gerekli (--passphrase veya DORA_BACKUP_PASSPHRASE)');
+  const minLen = ENC_MAGIC.length + 16 + 12 + 16;
+  if (rawBuf.length < minLen) throw new Error('şifreli yedek dosyası bozuk');
+  let off = ENC_MAGIC.length;
+  const salt = rawBuf.subarray(off, off + 16); off += 16;
+  const iv = rawBuf.subarray(off, off + 12); off += 12;
+  const tag = rawBuf.subarray(off, off + 16); off += 16;
+  const ciphertext = rawBuf.subarray(off);
+  const key = crypto.scryptSync(pass, salt, 32, { N: 16384, r: 8, p: 1 });
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  try {
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  } catch {
+    throw new Error('şifreli yedek çözülemedi — parola hatalı veya dosya bozulmuş');
+  }
+}
 
 // NOT: argüman ayrıştırma CLI bloğunun içinde. Bu dosya başka bir betikten
 // (scripts/backup-run.mjs) içe aktarıldığında o betiğin argümanları burada
@@ -57,13 +95,15 @@ export function collectBackup({ root = ROOT, includeSessions = true } = {}) {
   return { entries, manifest };
 }
 
-/** Yedek dosyası üretir. */
-export function createBackup({ root = ROOT, outFile, includeSessions = true } = {}) {
+/** Yedek dosyası üretir (passphrase verilirse AES-256-GCM ile şifreler). */
+export function createBackup({ root = ROOT, outFile, includeSessions = true, passphrase = process.env.DORA_BACKUP_PASSPHRASE ?? '' } = {}) {
   const { entries, manifest } = collectBackup({ root, includeSessions });
   if (!entries.length) throw new Error('Yedeklenecek dosya yok (web-data/ ve .dora-onboarding/ boş)');
 
   const all = [...entries, { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8') }];
-  const buf = zipStore(all, new Date());
+  const zipBuf = zipStore(all, new Date());
+  const encrypted = Boolean(passphrase);
+  const buf = encrypted ? encryptBackupBuffer(zipBuf, passphrase) : zipBuf;
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   // yedek parola özetlerini ve sırları içerir: yalnız sahibi okur
   fs.writeFileSync(outFile, buf, { mode: 0o600 });
@@ -73,12 +113,18 @@ export function createBackup({ root = ROOT, outFile, includeSessions = true } = 
     /* Windows */
   }
 
-  return { outFile, files: manifest.files.length, bytes: buf.length, sha256: sha256(buf) };
+  return { outFile, files: manifest.files.length, bytes: buf.length, sha256: sha256(buf), encrypted };
 }
 
-/** Yedeği açar, manifesti ve tüm sha256'ları doğrular. */
-export function verifyBackup(file) {
-  const entries = unzipStore(fs.readFileSync(file));
+/** Yedeği açar (şifreliyse çözer), manifesti ve tüm sha256'ları doğrular. */
+export function verifyBackup(file, { passphrase = process.env.DORA_BACKUP_PASSPHRASE ?? '' } = {}) {
+  let raw;
+  try {
+    raw = decryptBackupBuffer(fs.readFileSync(file), passphrase);
+  } catch (e) {
+    return { ok: false, problems: [e.message], files: 0 };
+  }
+  const entries = unzipStore(raw);
   const manifestEntry = entries.find((e) => e.name === 'manifest.json');
   if (!manifestEntry) return { ok: false, problems: ['manifest.json yok'], files: 0 };
   let manifest;
@@ -110,7 +156,7 @@ export function pruneBackups(dir, keep = 8) {
   if (!fs.existsSync(dir)) return { removed: [] };
   const files = fs
     .readdirSync(dir)
-    .filter((f) => /^dora-yedek-.*\.zip$/.test(f))
+    .filter((f) => /^dora-yedek-.*\.zip(\.enc)?$/.test(f))
     .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
     .sort((a, b) => b.t - a.t);
   const removed = files.slice(Math.max(0, keep)).map((x) => path.join(dir, x.f));
@@ -129,11 +175,13 @@ if (isMain) {
       root: { type: 'string', default: ROOT },
       keep: { type: 'string' },
       verify: { type: 'string' },
+      passphrase: { type: 'string' },
     },
   });
+  const passphrase = values.passphrase ?? process.env.DORA_BACKUP_PASSPHRASE ?? '';
 
   if (values.verify) {
-    const r = verifyBackup(values.verify);
+    const r = verifyBackup(values.verify, { passphrase });
     console.log(`yedek doğrulama: ${values.verify}`);
     console.log(`  dosya: ${r.files} · sonuç: ${r.ok ? 'GEÇERLİ' : 'GEÇERSİZ'}`);
     for (const p of r.problems ?? []) console.log('  - ' + p);
@@ -141,9 +189,10 @@ if (isMain) {
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const outFile = values.out ?? path.join(values.dir, `dora-yedek-${stamp}.zip`);
+  const ext = passphrase ? '.zip.enc' : '.zip';
+  const outFile = values.out ?? path.join(values.dir, `dora-yedek-${stamp}${ext}`);
   try {
-    const r = createBackup({ root: values.root, outFile });
+    const r = createBackup({ root: values.root, outFile, passphrase });
     console.log(`yedek hazır: ${path.relative(process.cwd(), r.outFile)}`);
     console.log(`  dosya: ${r.files} · boyut: ${(r.bytes / 1024).toFixed(1)} KB`);
     console.log(`  sha256: ${r.sha256.slice(0, 16)}…`);

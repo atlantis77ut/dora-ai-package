@@ -541,7 +541,7 @@ function viewYonetim() {
         <div><label class="sub">Kullanıcı adı</label><input id="uName" placeholder="kullanici"></div>
         <div><label class="sub">Ad soyad</label><input id="uFull" placeholder="Ad Soyad"></div>
         <div><label class="sub">Parola</label><input id="uPass" type="password" placeholder="en az 8"></div>
-        <div><label class="sub">Rol</label><select id="uRole"><option value="user">Kullanıcı</option><option value="admin">Yönetici</option></select></div>
+        <div><label class="sub">Rol</label><select id="uRole"><option value="user">Kullanıcı</option><option value="auditor">Denetçi (salt-okunur)</option><option value="admin">Yönetici</option></select></div>
       </div>
       <div class="actions">
         <button class="primary" id="uAdd">Kullanıcı ekle</button>
@@ -1126,6 +1126,7 @@ async function loadUsers() {
         (u) => `<tr><td class="mono">${esc(u.username)}</td><td>${esc(u.name ?? '')}</td>
         <td><select class="u-role" data-id="${esc(u.id)}" ${u.username === state.user.username ? 'disabled' : ''}>
           <option value="user" ${u.role === 'user' ? 'selected' : ''}>kullanıcı</option>
+          <option value="auditor" ${u.role === 'auditor' ? 'selected' : ''}>denetçi</option>
           <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>yönetici</option>
         </select></td>
         <td>${u.last_login ? new Date(u.last_login).toLocaleString('tr-TR') : '—'}</td>
@@ -2067,7 +2068,7 @@ function bindKurulumSteps(sid) {
         toast('Geçiş kaydı dört göz onayına gönderildi', 'ok');
         $('#liveResult').innerHTML = `<div class="sub" style="margin-top:10px">Onay bekleniyor (Yönetim → Onay akışı)</div>`;
       } else {
-        $('#liveResult').innerHTML = `<div class="sub" style="margin-top:10px">Gölge ${r.shadow_days}g · yarı-otomatik ${r.semi_auto_days}g · inceleme ${r.annual_review_date || '—'}</div>`;
+        $('#liveResult').innerHTML = `<div class="sub" style="margin-top:10px">Gölge ${esc(r.shadow_days)}g · yarı-otomatik ${esc(r.semi_auto_days)}g · inceleme ${esc(r.annual_review_date || '—')}</div>`;
       }
     } catch (e) {
       toast('Kaydedilemedi: ' + e.message, 'bad');
@@ -2686,6 +2687,8 @@ function render() {
   }
   const rt = resetToken();
   if (rt && !state.user) {
+    // sıfırlama anahtarı adres çubuğunda/geçmişte kalmasın
+    history.replaceState(null, '', location.pathname + location.search);
     renderReset(rt);
     return;
   }

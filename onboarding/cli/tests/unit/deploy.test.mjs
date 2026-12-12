@@ -112,6 +112,9 @@ test('taban unit: port/host ortamdan, sırlar unit dosyasında değil', () => {
   assert.match(unit, /NoNewPrivileges=true/);
   assert.match(unit, /ReadWritePaths=.*web-data.*\.dora-onboarding/);
   assert.doesNotMatch(unit, /(PASSWORD|SECRET|TOKEN)=/i);
+  // Node.js V8 JIT W|X bellek gerektirir; MemoryDenyWriteExecute=true servisi çökertir
+  assert.doesNotMatch(unit, /^MemoryDenyWriteExecute=true$/m);
+  assert.ok(fs.existsSync(path.join(ROOT, 'onboarding', 'cli', 'Dockerfile')));
 });
 
 test('yedek servisi: hedef dizin ve saklama sayısı şablondan gelir', () => {

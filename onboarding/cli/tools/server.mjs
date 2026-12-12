@@ -60,7 +60,10 @@ if (values['data-dir']) DATA = path.resolve(values['data-dir']);
 if (values['sessions-dir']) SESSIONS = path.resolve(values['sessions-dir']);
 
 auth = createAuthStore(DATA, { requireSetupToken: true });
-resets = createResetStore(path.join(DATA, 'resets.json'), { readJson, writeJson });
+resets = createResetStore(path.join(DATA, 'resets.json'), {
+  readJson,
+  writeJson: (f, o) => writeJson(f, o, { mode: 0o600 }),
+});
 outbox = createOutbox(path.join(DATA, 'outbox.json'));
 
 const PORT = Number(values.port);
@@ -218,6 +221,7 @@ const DEFAULT_SETTINGS = {
     { id: 'grc', type: 'grc', label: 'GRC (uyum)', vendor: '', endpoint: '', auth_type: 'token', status: 'not_configured', last_test: null },
     { id: 'cmdb', type: 'cmdb', label: 'CMDB (varlık)', vendor: '', endpoint: '', auth_type: 'token', status: 'not_configured', last_test: null },
   ],
+  approvals: { two_person: true },
   session_hours: 8,
   updated_at: null,
 };
@@ -230,11 +234,62 @@ function readJson(file, fallback) {
   }
 }
 
-function writeJson(file, obj) {
+function writeJson(file, obj, { mode } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const opts = mode !== undefined ? { encoding: 'utf8', mode } : 'utf8';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', opts);
+    if (mode !== undefined) {
+      try {
+        fs.chmodSync(tmp, mode);
+      } catch {
+        /* Windows */
+      }
+    }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* yok */
+    }
+    throw e;
+  }
+}
+
+function masterKey() {
+  const raw = String(process.env.DORA_MASTER_KEY ?? '').trim();
+  if (!raw) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
+  return crypto.createHash('sha256').update(raw, 'utf8').digest();
+}
+
+function saveSecrets(sec) {
+  const key = masterKey();
+  if (key) {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(JSON.stringify(sec), 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    writeJson(
+      path.join(DATA, 'secrets.json'),
+      { _enc: 'aes-256-gcm', iv: iv.toString('base64'), tag: tag.toString('base64'), data: enc.toString('base64') },
+      { mode: 0o600 },
+    );
+    return;
+  }
+  writeJson(path.join(DATA, 'secrets.json'), sec, { mode: 0o600 });
+}
+
+function publicBaseUrl(req) {
+  const envUrl = String(process.env.DORA_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  if (envUrl && /^https?:\/\/[^\s]+$/.test(envUrl)) return envUrl;
+  const host = String(req?.headers?.host ?? '').trim();
+  if (host && /^[a-zA-Z0-9._:-]+$/.test(host)) {
+    return `${isHttps(req) ? 'https' : 'http'}://${host}`;
+  }
+  return '';
 }
 
 function loadSettings() {
@@ -257,19 +312,23 @@ function saveSettings(s) {
 }
 
 function loadSecrets() {
-  return readJson(path.join(DATA, 'secrets.json'), {});
+  const doc = readJson(path.join(DATA, 'secrets.json'), {});
+  if (doc && doc._enc === 'aes-256-gcm') {
+    const key = masterKey();
+    if (!key) throw new Error('secrets.json şifreli — DORA_MASTER_KEY ortam değişkeni gerekli');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(doc.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(doc.tag, 'base64'));
+    const plain = Buffer.concat([decipher.update(Buffer.from(doc.data, 'base64')), decipher.final()]).toString('utf8');
+    return JSON.parse(plain);
+  }
+  return doc;
 }
 
 function setSecret(id, token) {
   const s = loadSecrets();
   if (token) s[id] = token;
   else delete s[id];
-  writeJson(path.join(DATA, 'secrets.json'), s);
-  try {
-    fs.chmodSync(path.join(DATA, 'secrets.json'), 0o600);
-  } catch {
-    /* Windows */
-  }
+  saveSecrets(s);
 }
 
 function publicSettings() {
@@ -402,7 +461,7 @@ function stateSecret() {
   const sec = loadSecrets();
   if (!sec.state_secret) {
     sec.state_secret = crypto.randomBytes(32).toString('hex');
-    writeJson(path.join(DATA, 'secrets.json'), sec);
+    saveSecrets(sec);
   }
   return sec.state_secret;
 }
@@ -555,7 +614,7 @@ function approvalStore(dir) {
 }
 
 function twoPersonEnabled() {
-  return Boolean(loadSettings().approvals?.two_person);
+  return loadSettings().approvals?.two_person !== false;
 }
 
 /** Onaylanan olay güncellemesini uygular (PATCH ile aynı kurallar). */
@@ -570,7 +629,11 @@ function applyIncidentUpdate(dir, payload) {
   }
   if ('data_loss' in payload) inc.data_loss = payload.data_loss === true;
   if ('unauthorized_access' in payload) inc.unauthorized_access = payload.unauthorized_access === true;
+  if (Array.isArray(payload.affected_member_states)) {
+    inc.affected_member_states = payload.affected_member_states.map((x) => String(x).slice(0, 4)).slice(0, 30);
+  }
   if (['unclassified', 'major', 'not_major'].includes(payload.classification)) inc.classification = payload.classification;
+  if (['draft', 'open', 'closed'].includes(payload.status)) inc.status = payload.status;
   inc.updated_at = new Date().toISOString();
   if (payload.promote === true) {
     writeJson(path.join(dir, 'incident-record.json'), {
@@ -585,6 +648,7 @@ function applyIncidentUpdate(dir, payload) {
       data_loss: inc.data_loss,
       unauthorized_access: inc.unauthorized_access,
       affected_member_states: inc.affected_member_states,
+      reporting: inc.reporting ?? createReporting(inc.detected_at),
       promoted_at: new Date().toISOString(),
     });
     inc.status = 'open';
@@ -719,7 +783,7 @@ function searchIndexCached() {
 }
 
 /** Canlı pano için özet. */
-function dashboardSummary(sessionId) {
+function dashboardSummary(sessionId, { includeAudit = false } = {}) {
   const catalogs = loadCatalogs();
   const articles = catalogs.articles ?? [];
   const covered = articles.filter((a) => a.status === 'covered').length;
@@ -730,8 +794,8 @@ function dashboardSummary(sessionId) {
   let incidents = [];
   let approvals = [];
   let artifacts = 0;
-  if (sessionId) {
-    const dir = path.join(SESSIONS, sessionId.replace(/[^a-zA-Z0-9._-]/g, ''));
+  if (sessionId && validSessionId(sessionId)) {
+    const dir = path.join(SESSIONS, sessionId);
     session = readJson(path.join(dir, 'session.json'), null);
     incidents = readJson(path.join(dir, 'incidents.json'), { incidents: [] }).incidents ?? [];
     approvals = readJson(path.join(dir, 'approvals.json'), { approvals: [] }).approvals ?? [];
@@ -760,7 +824,7 @@ function dashboardSummary(sessionId) {
     approvals: { pending: approvals.filter((a) => a.status === 'pending').length },
     artifacts,
     session_id: sessionId ?? null,
-    audit: auth.listAudit(8),
+    audit: includeAudit ? auth.listAudit(8) : [],
   };
 }
 
@@ -854,7 +918,7 @@ async function api(req, res, urlPathRaw, method) {
     const body = await readBody(req);
     const key = 'setup:' + clientIp(req);
     if (throttled(key)) return tooMany(res);
-    const r = auth.bootstrap(body);
+    const r = await auth.bootstrapAsync(body);
     if (!r.ok) {
       recordFailure(key);
       return sendJson(res, 400, { ok: false, error: r.error });
@@ -876,7 +940,7 @@ async function api(req, res, urlPathRaw, method) {
       return tooMany(res);
     }
     const hours = sessionHours();
-    const r = auth.login(body.username, body.password, hours);
+    const r = await auth.loginAsync(body.username, body.password, hours);
     if (!r.ok) {
       recordFailure(ipKey);
       // dağıtık deneme: kullanıcı başına daha geniş eşik
@@ -919,7 +983,7 @@ async function api(req, res, urlPathRaw, method) {
     try {
       const disc = await discover(cfg.issuer);
       const st = makeState(stateSecret());
-      const url = buildAuthUrl(cfg, { state: st.state, nonce: st.nonce, discovery: disc });
+      const url = buildAuthUrl(cfg, { state: st.state, nonce: st.nonce, codeChallenge: st.codeChallenge, discovery: disc });
       res.writeHead(302, {
         Location: url,
         'Set-Cookie': `dora_oidc=${encodeURIComponent(st.state)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${isHttps(req) ? '; Secure' : ''}`,
@@ -945,12 +1009,21 @@ async function api(req, res, urlPathRaw, method) {
     };
     const fail = (msg) => redirect('/app/#giris=' + encodeURIComponent(msg));
     if (!cfg.enabled || !cfg.issuer) return fail('SSO kapalı');
-    if (!code || !state || !cookieState || state !== cookieState) return fail('durum doğrulanamadı');
+    const stateBuf = Buffer.from(state);
+    const cookieBuf = Buffer.from(cookieState);
+    const stateMatch = stateBuf.length > 0 && stateBuf.length === cookieBuf.length && crypto.timingSafeEqual(stateBuf, cookieBuf);
+    if (!code || !stateMatch) return fail('durum doğrulanamadı');
     try {
       const st = verifyState(stateSecret(), state);
       if (!st) return fail('durum süresi dolmuş');
       const disc = await discover(cfg.issuer);
-      const tokenCfg = { ...cfg, token_endpoint: disc.token_endpoint, jwks_uri: disc.jwks_uri };
+      const tokenCfg = {
+        ...cfg,
+        client_secret: loadSecrets().oidc_client_secret ?? '',
+        code_verifier: st.verifier,
+        token_endpoint: disc.token_endpoint,
+        jwks_uri: disc.jwks_uri,
+      };
       const tok = await exchangeCode(tokenCfg, code);
       const jwks = await fetchJwks(tokenCfg);
       const v = verifyIdToken(tok.id_token, jwks, {
@@ -1006,7 +1079,7 @@ async function api(req, res, urlPathRaw, method) {
       auth.audit('-', 'reset_failed');
       return sendJson(res, 400, { ok: false, error: r.error });
     }
-    const upd = auth.updateUser(r.uid, { password: body.password });
+    const upd = await auth.updateUserAsync(r.uid, { password: body.password });
     if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
     auth.audit(upd.user.username, 'reset_completed', 'tek kullanımlık bağlantı');
     return sendJson(res, 200, { ok: true, username: upd.user.username });
@@ -1033,14 +1106,14 @@ async function api(req, res, urlPathRaw, method) {
 
   const me = getUser(req);
 
-  /** Hassas işlem öncesi parola denetimi (deneme sınırlı); hata varsa yanıtı gönderir ve false döner. */
-  const recheckPassword = (password, error = 'parola hatalı') => {
+  /** Hassas işlem öncesi parola denetimi (deneme sınırlı, asenkron scrypt); hata varsa yanıtı gönderir ve false döner. */
+  const recheckPassword = async (password, error = 'parola hatalı') => {
     const key = 'pwc:' + me.user.id;
     if (throttled(key)) {
       tooMany(res);
       return false;
     }
-    if (!auth.checkPassword(me.user.id, password)) {
+    if (!(await auth.checkPasswordAsync(me.user.id, password))) {
       recordFailure(key);
       sendJson(res, 400, { ok: false, error });
       return false;
@@ -1055,8 +1128,8 @@ async function api(req, res, urlPathRaw, method) {
     if (typeof body.password !== 'string' || body.password.length < MIN_PASSWORD) {
       return sendJson(res, 400, { ok: false, error: `yeni parola en az ${MIN_PASSWORD} karakter` });
     }
-    if (!recheckPassword(body.current, 'mevcut parola hatalı')) return;
-    const upd = auth.updateUser(me.user.id, { password: body.password });
+    if (!(await recheckPassword(body.current, 'mevcut parola hatalı'))) return;
+    const upd = await auth.updateUserAsync(me.user.id, { password: body.password });
     if (!upd.ok) return sendJson(res, 400, { ok: false, error: upd.error });
     auth.audit(me.user.username, 'password_change', 'kendi hesabı');
     // diğer oturumlar parola sürümüyle düşer; bu oturum aynı kimlikle sürer
@@ -1072,7 +1145,7 @@ async function api(req, res, urlPathRaw, method) {
     // Çalınmış bir oturum 2FA'yı kendi cihazına bağlayamasın: parola istenir. SSO ile açılan
     // hesabın parolası yoktur; onun için son 10 dakikada SSO ile açılmış oturum yeniden doğrulama sayılır.
     const recentSso = me.via === 'sso' && me.user.sso_linked && !body.password && Date.now() - Number(me.at) < 10 * 60_000;
-    if (!recentSso && !recheckPassword(body.password)) return;
+    if (!recentSso && !(await recheckPassword(body.password))) return;
     const secret = generateSecret();
     const r = auth.setPendingTotp(me.user.id, secret);
     if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
@@ -1085,17 +1158,24 @@ async function api(req, res, urlPathRaw, method) {
 
   if (urlPath === '/api/auth/2fa/enable' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
+    const key = 'otp_en:' + me.user.id;
+    if (throttled(key)) return tooMany(res);
     const body = await readBody(req);
     const codes = generateRecoveryCodes();
     const r = auth.enableTotp(me.user.id, body.code, codes);
-    if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
+    if (!r.ok) {
+      recordFailure(key);
+      return sendJson(res, 400, { ok: false, error: r.error });
+    }
+    clearFailures(key);
     return sendJson(res, 200, { ok: true, recovery_codes: codes });
   }
 
   if (urlPath === '/api/auth/2fa/disable' && method === 'POST') {
     if (!me) return sendJson(res, 401, { ok: false, error: 'giriş gerekli' });
     const body = await readBody(req);
-    if (!recheckPassword(body.password)) return;
+    const recentSso = me.via === 'sso' && me.user.sso_linked && !body.password && Date.now() - Number(me.at) < 10 * 60_000;
+    if (!recentSso && !(await recheckPassword(body.password))) return;
     auth.disableTotp(me.user.id);
     return sendJson(res, 200, { ok: true });
   }
@@ -1120,68 +1200,15 @@ async function api(req, res, urlPathRaw, method) {
   // `me.role` token'a gömülü (eski) rolü taşır; yetki her zaman taze DB değerinden
   // okunmalı — yönetici rütbesi alındığında eski oturumla yetki sürmesin.
   const isAdmin = me.user.role === 'admin';
+  const isAuditor = me.user.role === 'auditor';
+  // 3. hat denetçi (auditor): tüm veri/kanıt/denetim izini salt-okunur görür, hiçbir yazma işlemi yapamaz
+  if (isAuditor && method !== 'GET' && method !== 'HEAD') {
+    return sendJson(res, 403, { ok: false, error: 'denetçi rolü yalnızca salt-okunur erişime sahiptir' });
+  }
 
-  // ── yönetici uçları ────────────────────────────────────
-  if (urlPath.startsWith('/api/users') || urlPath === '/api/audit' || urlPath === '/api/audit.csv') {
-    if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    if (urlPath === '/api/users' && method === 'GET') return sendJson(res, 200, { users: auth.users() });
-    if (urlPath === '/api/users' && method === 'POST') {
-      const body = await readBody(req);
-      const r = auth.createUser(body);
-      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
-      auth.audit(me.user.username, 'user_create', body.username);
-      let email = null;
-      if (body.send_invite) {
-        const inv = resets.issue(r.user.id);
-        email = await sendOrQueue({
-          to: r.user.username,
-          subject: 'DORA Ajan Paketi — hesap daveti',
-          text: inviteText({ username: r.user.username, url: `/app/#reset=${inv.token}` }),
-        });
-      }
-      return sendJson(res, 201, { ok: true, user: r.user, email });
-    }
-    const rl = urlPath.match(/^\/api\/users\/([\w-]+)\/reset-link$/);
-    if (rl && method === 'POST') {
-      const body = await readBody(req);
-      const list = auth.users();
-      const target = list.find((u) => u.id === rl[1]);
-      if (!target) return sendJson(res, 404, { ok: false, error: 'kullanıcı yok' });
-      const r = resets.issue(target.id);
-      const url = `/app/#reset=${r.token}`;
-      let mail = null;
-      if (body.send_email) {
-        mail = await sendOrQueue({
-          to: target.username,
-          subject: 'DORA Ajan Paketi — parola bağlantısı',
-          text: inviteText({ username: target.username, url }),
-        });
-      }
-      auth.audit(me.user.username, 'reset_link', target.username);
-      return sendJson(res, 200, {
-        ok: true,
-        username: target.username,
-        token: r.token,
-        url,
-        expires_at: r.expires_at,
-        email: mail,
-      });
-    }
-
-    const um = urlPath.match(/^\/api\/users\/([\w-]+)$/);
-    if (um && method === 'PATCH') {
-      const body = await readBody(req);
-      const r = auth.updateUser(um[1], body);
-      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
-      auth.audit(me.user.username, 'user_update', um[1]);
-      return sendJson(res, 200, { ok: true, user: r.user });
-    }
-    if (um && method === 'DELETE') {
-      const r = auth.removeUser(um[1]);
-      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
-      auth.audit(me.user.username, 'user_delete', um[1]);
-      return sendJson(res, 200, { ok: true });
-    }
+  // ── yönetici ve denetçi uçları ─────────────────────────
+  if (urlPath === '/api/audit' || urlPath === '/api/audit.csv') {
+    if (!isAdmin && !isAuditor) return sendJson(res, 403, { ok: false, error: 'yönetici veya denetçi yetkisi gerekli' });
     if (urlPath === '/api/audit' && method === 'GET') return sendJson(res, 200, { entries: auth.listAudit(150) });
     if (urlPath === '/api/audit.csv' && method === 'GET') {
       const rows = auth.listAudit(1000);
@@ -1198,6 +1225,70 @@ async function api(req, res, urlPathRaw, method) {
     return sendJson(res, 405, { ok: false, error: 'desteklenmeyen metot' });
   }
 
+  if (urlPath.startsWith('/api/users')) {
+    if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    if (urlPath === '/api/users' && method === 'GET') return sendJson(res, 200, { users: auth.users() });
+    if (urlPath === '/api/users' && method === 'POST') {
+      const body = await readBody(req);
+      const r = await auth.createUserAsync(body);
+      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
+      auth.audit(me.user.username, 'user_create', body.username);
+      let email = null;
+      if (body.send_invite) {
+        const inv = resets.issue(r.user.id);
+        email = await sendOrQueue({
+          to: r.user.username,
+          subject: 'DORA Ajan Paketi — hesap daveti',
+          text: inviteText({ username: r.user.username, url: `${publicBaseUrl(req)}/app/#reset=${inv.token}` }),
+        });
+      }
+      return sendJson(res, 201, { ok: true, user: r.user, email });
+    }
+    const rl = urlPath.match(/^\/api\/users\/([\w-]+)\/reset-link$/);
+    if (rl && method === 'POST') {
+      const body = await readBody(req);
+      const list = auth.users();
+      const target = list.find((u) => u.id === rl[1]);
+      if (!target) return sendJson(res, 404, { ok: false, error: 'kullanıcı yok' });
+      const r = resets.issue(target.id);
+      const url = `/app/#reset=${r.token}`;
+      const fullUrl = `${publicBaseUrl(req)}${url}`;
+      let mail = null;
+      if (body.send_email) {
+        mail = await sendOrQueue({
+          to: target.username,
+          subject: 'DORA Ajan Paketi — parola bağlantısı',
+          text: inviteText({ username: target.username, url: fullUrl }),
+        });
+      }
+      auth.audit(me.user.username, 'reset_link', target.username);
+      return sendJson(res, 200, {
+        ok: true,
+        username: target.username,
+        token: r.token,
+        url,
+        expires_at: r.expires_at,
+        email: mail,
+      });
+    }
+
+    const um = urlPath.match(/^\/api\/users\/([\w-]+)$/);
+    if (um && method === 'PATCH') {
+      const body = await readBody(req);
+      const r = await auth.updateUserAsync(um[1], body);
+      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
+      auth.audit(me.user.username, 'user_update', um[1]);
+      return sendJson(res, 200, { ok: true, user: r.user });
+    }
+    if (um && method === 'DELETE') {
+      const r = auth.removeUser(um[1]);
+      if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error });
+      auth.audit(me.user.username, 'user_delete', um[1]);
+      return sendJson(res, 200, { ok: true });
+    }
+    return sendJson(res, 405, { ok: false, error: 'desteklenmeyen metot' });
+  }
+
   // durum
   if (urlPath === '/api/state' && method === 'GET') {
     const sessions = listSessions();
@@ -1208,7 +1299,7 @@ async function api(req, res, urlPathRaw, method) {
       settings: publicSettings(),
       sessions,
       activeSession: sessions.find((x) => x.session_id === loadSettings().active_session) ?? sessions[0] ?? null,
-      counts: isAdmin ? metaCounts() : undefined,
+      counts: isAdmin || isAuditor ? metaCounts() : undefined,
     });
   }
 
@@ -1309,18 +1400,18 @@ async function api(req, res, urlPathRaw, method) {
       // dahil): yeniden girilmeli
       const sec = loadSecrets();
       delete sec.oidc_client_secret;
-      writeJson(path.join(DATA, 'secrets.json'), sec);
+      saveSecrets(sec);
     }
     if (typeof body.client_secret === 'string' && body.client_secret.trim()) {
       const sec = loadSecrets();
       sec.oidc_client_secret = body.client_secret.trim();
       if (!sec.state_secret) sec.state_secret = crypto.randomBytes(32).toString('hex');
-      writeJson(path.join(DATA, 'secrets.json'), sec);
+      saveSecrets(sec);
     }
     const sec2 = loadSecrets();
     if (!sec2.state_secret) {
       sec2.state_secret = crypto.randomBytes(32).toString('hex');
-      writeJson(path.join(DATA, 'secrets.json'), sec2);
+      saveSecrets(sec2);
     }
     auth.audit(me.user.username, 'oidc_update', s.oidc.issuer);
     return sendJson(res, 200, { ok: true, oidc: s.oidc });
@@ -1388,12 +1479,12 @@ async function api(req, res, urlPathRaw, method) {
     if (typeof body.password === 'string' && body.password) {
       const sec = loadSecrets();
       sec.smtp_pass = body.password;
-      writeJson(path.join(DATA, 'secrets.json'), sec);
+      saveSecrets(sec);
     } else if (prevSmtpHost.trim().toLowerCase() !== s.smtp.host.trim().toLowerCase()) {
       // saklı parola yeni (belki saldırganın) sunucusuna gönderilmesin: yeniden girilmeli
       const sec = loadSecrets();
       delete sec.smtp_pass;
-      writeJson(path.join(DATA, 'secrets.json'), sec);
+      saveSecrets(sec);
     }
     auth.audit(me.user.username, 'smtp_update', s.smtp.host);
     return sendJson(res, 200, { ok: true, smtp: s.smtp });
@@ -1487,7 +1578,7 @@ async function api(req, res, urlPathRaw, method) {
   if (urlPath === '/api/dashboard' && method === 'GET') {
     const sessions = listSessions();
     const active = sessions.find((x) => x.session_id === loadSettings().active_session) ?? sessions[0] ?? null;
-    return sendJson(res, 200, { ok: true, ...dashboardSummary(active?.session_id ?? null) });
+    return sendJson(res, 200, { ok: true, ...dashboardSummary(active?.session_id ?? null, { includeAudit: isAdmin || isAuditor }) });
   }
 
   // kurum profili
@@ -1557,6 +1648,7 @@ async function api(req, res, urlPathRaw, method) {
 
   // oturumlar
   if (urlPath === '/api/sessions/active' && method === 'POST') {
+    if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const body = await readBody(req);
     const id = String(body.session_id ?? '');
     if (!validSessionId(id) || !fs.existsSync(path.join(SESSIONS, id, 'session.json'))) {
@@ -1707,6 +1799,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'reporting' && method === 'POST') {
+      if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const step = artifact;
       if (!['initial', 'intermediate', 'final'].includes(step)) {
         return sendJson(res, 400, { ok: false, error: 'adım initial|intermediate|final olmalı' });
@@ -2025,6 +2118,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'autonomy' && method === 'POST') {
+      if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const body = await readBody(req);
       const rows = Array.isArray(body.grants) ? body.grants : [];
       if (!rows.length) return sendJson(res, 400, { ok: false, error: 'en az bir atama gerekli' });
@@ -2039,6 +2133,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'golive' && method === 'POST') {
+      if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const body = await readBody(req);
       if (twoPersonEnabled()) {
         const st = approvalStore(dir);
@@ -2059,6 +2154,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'license' && method === 'POST') {
+      if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const body = await readBody(req);
       const token = String(body.token ?? '').trim();
       if (!token) return sendJson(res, 400, { ok: false, error: 'lisans anahtarı boş' });
@@ -2081,6 +2177,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if (kind === 'gate' && method === 'POST') {
+      if (!isAdmin) return sendJson(res, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const phase = artifact; // /gate/:phase
       const session = readJson(path.join(dir, 'session.json'), {});
       const resPhase = evaluatePhase(phase, { dir, session });
@@ -2139,14 +2236,33 @@ async function api(req, res, urlPathRaw, method) {
       const body = await readBody(req);
       const activated = Array.isArray(body.activated) ? body.activated.filter((x) => typeof x === 'string') : [];
       const human = body.human_mapping && typeof body.human_mapping === 'object' ? body.human_mapping : {};
+      const norm = (v) => String(v ?? '').trim().toLowerCase();
+      const roles = loadCatalogs().roles ?? [];
+      const lineOf = new Map(roles.map((r) => [r.id, String(r.defence_line ?? '')]));
+      const byLine = { 1: new Set(), 2: new Set(), 3: new Set() };
+      for (const [roleId, person] of Object.entries(human)) {
+        const p = norm(person);
+        if (!p) continue;
+        const ln = lineOf.get(roleId);
+        if (ln === '1st' || ln === '1') byLine[1].add(p);
+        else if (ln === '2nd' || ln === '2') byLine[2].add(p);
+        else if (ln === '3rd' || ln === '3') byLine[3].add(p);
+      }
+      const overlap = (a, b) => [...a].filter((x) => b.has(x));
+      const ov12 = overlap(byLine[1], byLine[2]);
+      const ov31 = overlap(byLine[3], byLine[1]);
+      const ov32 = overlap(byLine[3], byLine[2]);
+      const audHuman = norm(human['ROL-AUD-01']);
+      const audDistinct = !audHuman || (ov31.length === 0 && ov32.length === 0);
+      const hasAllLines = activated.length > 0;
       const payload = {
         activated,
         human_mapping: human,
         independence_checks: [
-          { check: 'IND-01', result: 'PASS', note: 'uygulama üzerinden kaydedildi' },
-          { check: 'IND-02', result: 'PASS', note: 'AUD doğrudan yönetim kuruluna' },
-          { check: 'IND-03', result: 'PASS', note: 'insan muadilleri ayrı' },
-          { check: 'IND-04', result: 'PASS', note: '1. ve 2. hat ayrı' },
+          { check: 'IND-01', result: hasAllLines ? 'PASS' : 'FAIL', note: hasAllLines ? `${activated.length} ajan etkinleştirildi` : 'etkinleştirilmiş ajan yok' },
+          { check: 'IND-02', result: audDistinct ? 'PASS' : 'FAIL', note: audDistinct ? '3. hat (AUD) 1. ve 2. hattan bağımsız' : `çakışan denetçi: ${[...ov31, ...ov32].join(', ')}` },
+          { check: 'IND-03', result: ov12.length === 0 && ov31.length === 0 && ov32.length === 0 ? 'PASS' : 'FAIL', note: ov12.length || ov31.length || ov32.length ? 'farklı savunma hatlarında aynı sorumlu atanamaz' : 'insan muadilleri hatlar arası ayrı' },
+          { check: 'IND-04', result: ov12.length === 0 ? 'PASS' : 'FAIL', note: ov12.length === 0 ? '1. ve 2. hat ayrı' : `1. ve 2. hat çakışması: ${ov12.join(', ')}` },
         ],
         updated_at: new Date().toISOString(),
       };
@@ -2215,6 +2331,11 @@ async function testIntegration(item, token) {
   if (isBlockedEndpointHost(url.hostname)) {
     return { ok: false, detail: 'yerel/bağlantı-yerel adrese istek yasak' };
   }
+  const host = String(url.hostname).toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoop = host === 'localhost' || host === '::1' || /^127\./.test(host);
+  if (url.protocol !== 'https:' && process.env.DORA_ALLOW_HTTP_SIEM !== '1' && !(isLoop && process.env.DORA_ALLOW_LOOPBACK_SIEM === '1')) {
+    return { ok: false, detail: 'entegrasyon ucu https olmalı (şifresiz http için DORA_ALLOW_HTTP_SIEM=1 gerekir)' };
+  }
 
   const headers = { 'User-Agent': 'dora-ai-package/' + version };
   if (token && item.auth_type === 'token') headers.Authorization = 'Bearer ' + token;
@@ -2269,7 +2390,7 @@ function staticFile(req, res, urlPath) {
   }
   if (ADMIN_AREAS.has(found.area)) {
     const me = getUser(req);
-    if (!me || me.user.role !== 'admin') {
+    if (!me || !['admin', 'auditor'].includes(me.user.role)) {
       res.writeHead(302, { Location: '/app/#giris' });
       return res.end();
     }

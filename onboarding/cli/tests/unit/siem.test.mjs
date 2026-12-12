@@ -122,4 +122,12 @@ test('siem: ürün listesi', () => {
   assert.deepEqual(SIEM_VENDORS, ['splunk', 'elastic', 'sentinel', 'qradar', 'generic']);
 });
 
+test('siem: üretimde şifresiz http:// ucu reddedilir', async () => {
+  delete process.env.DORA_ALLOW_HTTP_SIEM;
+  await assert.rejects(
+    () => fetchSiemEvents({ vendor: 'generic', endpoint: 'http://siem.ornek.local/events', token: 't' }),
+    /https olmalı/,
+  );
+});
+
 test.after(() => server.close());

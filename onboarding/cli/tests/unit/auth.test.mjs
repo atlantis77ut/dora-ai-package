@@ -262,3 +262,29 @@ test("auth: apostroflu doğrulanmış e-posta mevcut hesaba bağlanır", () => {
   assert.equal(r.ok, true);
   assert.equal(r.user.id, u.user.id);
 });
+
+test('auth: asenkron scrypt, auditor rolü ve denetim kaydı döndürme', async () => {
+  const dir = tmp();
+  const store = createAuthStore(dir);
+  const b = await store.bootstrapAsync({ username: 'admin', password: 'Yonetici123' });
+  assert.equal(b.ok, true);
+  const aud = await store.createUserAsync({ username: 'denetci', password: 'Denetci1234', role: 'auditor' });
+  assert.equal(aud.ok, true);
+  assert.equal(aud.user.role, 'auditor');
+  const loginOk = await store.loginAsync('denetci', 'Denetci1234');
+  assert.equal(loginOk.ok, true);
+  assert.equal(await store.checkPasswordAsync(aud.user.id, 'Denetci1234'), true);
+  assert.equal(await store.checkPasswordAsync(aud.user.id, 'yanlis'), false);
+
+  // audit.log boyut sınırını aşınca eski kayıtları kaybetmeden döndürülür
+  const prevMax = process.env.DORA_AUDIT_MAX_BYTES;
+  process.env.DORA_AUDIT_MAX_BYTES = '1024';
+  try {
+    for (let i = 0; i < 30; i++) store.audit('admin', 'test_event', 'x'.repeat(60));
+    const rotated = fs.readdirSync(dir).filter((f) => /^audit\..+\.log$/.test(f));
+    assert.ok(rotated.length >= 1, 'audit.log döndürülmeli');
+  } finally {
+    if (prevMax === undefined) delete process.env.DORA_AUDIT_MAX_BYTES;
+    else process.env.DORA_AUDIT_MAX_BYTES = prevMax;
+  }
+});

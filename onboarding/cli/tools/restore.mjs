@@ -18,12 +18,14 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { unzipStore, sha256 } from '../src/orl/evidence.mjs';
+import { decryptBackupBuffer } from './backup.mjs';
 
 const FORMAT = 'dora-backup-v1';
 
 function unsafeName(name) {
   if (!name || typeof name !== 'string') return 'boş ad';
   if (name.includes('\0')) return 'nul karakteri';
+  if (name.includes('\\')) return 'ters eğik çizgi';
   if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) return 'mutlak yol';
   if (name.split('/').some((p) => p === '..')) return 'üst dizin';
   return null;
@@ -33,13 +35,13 @@ function unsafeName(name) {
  * Yedeği hedef dizine çıkarır.
  * @returns {{ ok: boolean, files: string[], problems: string[] }}
  */
-export function restoreArchive(zipPath, target, { force = false } = {}) {
+export function restoreArchive(zipPath, target, { force = false, passphrase = process.env.DORA_BACKUP_PASSPHRASE ?? '' } = {}) {
   const problems = [];
   const written = [];
 
   let entries;
   try {
-    entries = unzipStore(fs.readFileSync(zipPath));
+    entries = unzipStore(decryptBackupBuffer(fs.readFileSync(zipPath), passphrase));
   } catch (e) {
     return { ok: false, files: [], problems: ['zip okunamadı: ' + e.message] };
   }
@@ -109,15 +111,16 @@ if (isMain) {
       zip: { type: 'string' },
       target: { type: 'string' },
       force: { type: 'boolean' },
+      passphrase: { type: 'string' },
     },
   });
 
   if (!values.zip || !values.target) {
-    console.error('kullanım: node tools/restore.mjs --zip <yedek.zip> --target <dizin> [--force]');
+    console.error('kullanım: node tools/restore.mjs --zip <yedek.zip[.enc]> --target <dizin> [--force] [--passphrase <parola>]');
     process.exit(2);
   }
 
-  const r = restoreArchive(values.zip, values.target, { force: values.force });
+  const r = restoreArchive(values.zip, values.target, { force: values.force, passphrase: values.passphrase ?? process.env.DORA_BACKUP_PASSPHRASE ?? '' });
   if (!r.ok) {
     console.error('GERİ YÜKLEME BAŞARISIZ');
     for (const p of r.problems) console.error('  - ' + p);

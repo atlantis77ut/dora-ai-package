@@ -114,3 +114,25 @@ test('yedek: saklama sayısı uygulanır', () => {
   assert.equal(removed.length, 3);
   assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith('.zip')).length, 2);
 });
+
+test('yedek: AES-256-GCM şifreli oluştur → doğrula → geri yükle', () => {
+  const root = fakeRepo();
+  const out = path.join(root, 'yedek.zip.enc');
+  const pass = 'Cok-Guclu-Yedek-Parolasi-2026!';
+  const r = createBackup({ root, outFile: out, passphrase: pass });
+  assert.equal(r.encrypted, true);
+  // diskteki dosya düz ZIP değil, şifreli başlıkla başlar
+  assert.equal(fs.readFileSync(out).subarray(0, 12).toString('utf8'), 'DORA-ENC-v1\n');
+  // parolasız veya yanlış parolayla doğrulama başarısız
+  assert.equal(verifyBackup(out, { passphrase: '' }).ok, false);
+  assert.equal(verifyBackup(out, { passphrase: 'yanlis' }).ok, false);
+  // doğru parolayla geçer
+  const v = verifyBackup(out, { passphrase: pass });
+  assert.equal(v.ok, true, JSON.stringify(v.problems));
+  assert.equal(v.files, 3);
+  // geri yükleme
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'dora-rs-enc-'));
+  const rs = restoreArchive(out, target, { passphrase: pass });
+  assert.equal(rs.ok, true, JSON.stringify(rs.problems));
+  assert.equal(fs.readFileSync(path.join(target, 'web-data', 'audit.log'), 'utf8'), 'satir\n');
+});

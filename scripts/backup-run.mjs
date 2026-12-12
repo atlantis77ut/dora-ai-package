@@ -51,7 +51,8 @@ const root = path.resolve(values.root);
 const dest = path.resolve(values.dest || defaultDest(root));
 const keep = Math.max(1, Number(values.keep) || 8);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-const outFile = path.join(dest, `dora-yedek-${stamp}.zip`);
+const encrypted = Boolean(process.env.DORA_BACKUP_PASSPHRASE);
+const outFile = path.join(dest, `dora-yedek-${stamp}${encrypted ? '.zip.enc' : '.zip'}`);
 
 if (!fs.existsSync(path.join(root, 'web-data'))) {
   console.error(`YEDEK ALINAMADI: ${path.join(root, 'web-data')} yok — --root doğru mu?`);
@@ -93,6 +94,7 @@ const status = {
   files: made.files,
   bytes: made.bytes,
   sha256: made.sha256,
+  encrypted: Boolean(made.encrypted),
   verified: true,
   kept_max: keep,
   pruned: removed.length,

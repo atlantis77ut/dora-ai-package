@@ -9,6 +9,7 @@ Type=oneshot
 User=dora
 Group=dora
 WorkingDirectory=/opt/dora-ai-package
+EnvironmentFile=-/etc/dora/dora.env
 Environment=DORA_ROOT=/opt/dora-ai-package
 Environment=DORA_BACKUP_DIR=/var/backups/dora
 Environment=DORA_BACKUP_KEEP=8

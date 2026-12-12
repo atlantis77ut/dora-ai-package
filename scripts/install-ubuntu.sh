@@ -45,7 +45,7 @@ die() { printf '\n\033[31mHATA:\033[0m %s\n' "$1"; exit 1; }
 # ── 1) ön koşullar ───────────────────────────────────────
 say "1) Ön koşullar"
 command -v node >/dev/null 2>&1 || die "Node.js bulunamadı. Kurulum:
-    curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
     sudo apt-get install -y nodejs
   veya: sudo snap install node --classic"
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"

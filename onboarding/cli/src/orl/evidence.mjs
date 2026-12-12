@@ -132,21 +132,38 @@ export function unzipStore(buf) {
   }
   if (eocd < 0) throw new Error('ZIP sonu (EOCD) bulunamadı');
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > MAX_UNZIP_ENTRIES) {
+    throw new Error(`ZIP girdi sınırı aşıldı (${count} > ${MAX_UNZIP_ENTRIES})`);
+  }
   let ptr = buf.readUInt32LE(eocd + 16);
   const out = [];
+  let totalBytes = 0;
   for (let i = 0; i < count; i++) {
-    if (buf.readUInt32LE(ptr) !== 0x02014b50) throw new Error('Merkezi dizin bozuk');
+    if (ptr + 46 > buf.length || buf.readUInt32LE(ptr) !== 0x02014b50) {
+      throw new Error('Merkezi dizin bozuk');
+    }
     const method = buf.readUInt16LE(ptr + 10);
+    const compSize = buf.readUInt32LE(ptr + 20);
     const size = buf.readUInt32LE(ptr + 24);
     const nameLen = buf.readUInt16LE(ptr + 28);
     const extraLen = buf.readUInt16LE(ptr + 30);
     const commentLen = buf.readUInt16LE(ptr + 32);
     const localOff = buf.readUInt32LE(ptr + 42);
+    if (ptr + 46 + nameLen > buf.length) throw new Error('Merkezi dizin girdi adı taşması');
     const name = buf.toString('utf8', ptr + 46, ptr + 46 + nameLen);
     if (method !== 0) throw new Error('Yalnızca store yöntemi desteklenir: ' + name);
+    if (compSize !== size) throw new Error('Store boyut uyuşmazlığı: ' + name);
+    totalBytes += size;
+    if (totalBytes > MAX_UNZIP_BYTES) {
+      throw new Error(`ZIP açılmış boyut sınırı aşıldı (> ${Math.round(MAX_UNZIP_BYTES / 1048576)} MB)`);
+    }
+    if (localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) {
+      throw new Error('Yerel dosya başlığı bozuk: ' + name);
+    }
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + size > buf.length) throw new Error('ZIP dosya verisi eksik: ' + name);
     out.push({ name, data: buf.subarray(dataStart, dataStart + size) });
     ptr += 46 + nameLen + extraLen + commentLen;
   }
@@ -299,14 +316,20 @@ export function verifyBundle(file, publicKeyPem) {
       problems.push('imza var ama açık anahtar verilmedi');
     } else {
       try {
-        const ok = crypto.verify(
-          null,
-          Buffer.from(manifest.signature.payload, 'utf8'),
-          crypto.createPublicKey(publicKeyPem),
-          Buffer.from(manifest.signature.value, 'base64'),
-        );
-        if (!ok) problems.push('imza geçersiz');
-        signature = ok ? 'geçerli' : 'geçersiz';
+        const expectedPayload = `${FORMAT}|${manifest.generated_at}|${manifest.session?.session_id}|${manifest.chain_head}`;
+        if (manifest.signature.payload !== expectedPayload) {
+          problems.push('imza yükü manifest ile uyuşmuyor');
+          signature = 'geçersiz';
+        } else {
+          const ok = crypto.verify(
+            null,
+            Buffer.from(expectedPayload, 'utf8'),
+            crypto.createPublicKey(publicKeyPem),
+            Buffer.from(manifest.signature.value, 'base64'),
+          );
+          if (!ok) problems.push('imza geçersiz');
+          signature = ok ? 'geçerli' : 'geçersiz';
+        }
       } catch {
         problems.push('imza doğrulanamadı');
         signature = 'hata';

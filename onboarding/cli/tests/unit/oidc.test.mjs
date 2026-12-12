@@ -127,3 +127,37 @@ test('oidc: keşif belgesi issuer ve adres denetimi', async () => {
   await assert.rejects(() => discover('http://idp.ornek.local', doc()), /https/);
   await assert.rejects(() => exchangeCode({ token_endpoint: 'https://[::ffff:127.0.0.1]/t' }, 'c', doc()), /yasak/);
 });
+
+test('oidc: PKCE parametreleri ve nbf/azp kontrolleri', async () => {
+  const st = makeState('gizli');
+  assert.ok(st.codeChallenge);
+  const verified = verifyState('gizli', st.state);
+  assert.ok(verified.verifier);
+  const url = buildAuthUrl(
+    { client_id: 'cid', redirect_uri: 'https://app.local/cb' },
+    { state: st.state, nonce: st.nonce, codeChallenge: st.codeChallenge, discovery: { authorization_endpoint: 'https://idp.local/auth' } },
+  );
+  const u = new URL(url);
+  assert.equal(u.searchParams.get('code_challenge'), st.codeChallenge);
+  assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
+
+  let sentBody = '';
+  await exchangeCode(
+    { token_endpoint: 'https://idp.ornek.local/token', redirect_uri: 'https://app.local/cb', client_id: 'cid', client_secret: 'sec-1', code_verifier: verified.verifier },
+    'kod-1',
+    async (_url, init) => {
+      sentBody = init.body.toString();
+      return { ok: true, json: async () => ({ id_token: 'x.y.z' }) };
+    },
+  );
+  assert.match(sentBody, /client_secret=sec-1/);
+  assert.match(sentBody, new RegExp(`code_verifier=${verified.verifier}`));
+
+  const futureNbf = signIdToken({ ...baseClaims, nbf: Math.floor(Date.now() / 1000) + 600 });
+  assert.equal(verifyIdToken(futureNbf, jwks, { clientId: 'dora-app', nonce: 'n-1' }).reason, 'henuz_gecerli_degil');
+
+  const multiAudBadAzp = signIdToken({ ...baseClaims, aud: ['dora-app', 'diger'], azp: 'diger' });
+  assert.equal(verifyIdToken(multiAudBadAzp, jwks, { clientId: 'dora-app', nonce: 'n-1' }).reason, 'azp');
+  const multiAudOkAzp = signIdToken({ ...baseClaims, aud: ['dora-app', 'diger'], azp: 'dora-app' });
+  assert.equal(verifyIdToken(multiAudOkAzp, jwks, { clientId: 'dora-app', nonce: 'n-1' }).valid, true);
+});

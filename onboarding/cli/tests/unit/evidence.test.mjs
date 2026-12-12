@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { buildBundle, verifyBundle, sha256, computeChain, unzipStore } from '../../src/orl/evidence.mjs';
+import { buildBundle, verifyBundle, sha256, computeChain, zipStore, unzipStore } from '../../src/orl/evidence.mjs';
 
 function sessionDir(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dora-ev-'));
@@ -102,4 +102,44 @@ test('kanıt: lisans anahtarı pakete girmez', () => {
   assert.equal(s.license.token_redacted, true);
   assert.equal(s.license.claims.licensee, 'Banka');
   assert.equal(verifyBundle(out).ok, true);
+});
+
+test('kanıt: eski imza bloğunun değiştirilmiş manifeste aktarılması reddedilir', () => {
+  const dir = sessionDir({ 'a.json': { x: 1 } });
+  const keyFile = path.join(dir, 'key.pem');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  fs.writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  const origZip = path.join(dir, 'orig.zip');
+  const orig = buildBundle({ dir, session, outFile: origZip, keyFile });
+
+  // Dosya değiştirilir, hash ve zincir yeniden hesaplanır ama eski imza bloğu korunur
+  const forgedData = Buffer.from(JSON.stringify({ x: 999 }), 'utf8');
+  const forgedEntry = { path: 'evidence/a.json', bytes: forgedData.length, sha256: sha256(forgedData) };
+  const forgedChain = computeChain([forgedEntry]);
+  const forgedManifest = {
+    ...orig.manifest,
+    files: forgedChain,
+    chain_head: forgedChain[0].chain,
+    // orig.manifest.signature bilerek olduğu gibi bırakılır
+  };
+  const forgedZip = path.join(dir, 'forged.zip');
+  fs.writeFileSync(
+    forgedZip,
+    zipStore([
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify(forgedManifest, null, 2), 'utf8') },
+      { name: 'evidence/a.json', data: forgedData },
+    ]),
+  );
+  const v = verifyBundle(forgedZip, pubPem);
+  assert.equal(v.ok, false);
+  assert.equal(v.signature, 'geçersiz');
+  assert.ok(v.problems.some((p) => p.includes('imza yükü manifest ile uyuşmuyor')));
+});
+
+test('kanıt: girdi sınırı ve bozuk boyut unzipStore tarafından reddedilir', () => {
+  const good = zipStore([{ name: 'a.txt', data: Buffer.from('merhaba', 'utf8') }]);
+  const manyEntries = Buffer.from(good);
+  manyEntries.writeUInt16LE(5001, manyEntries.length - 12); // EOCD total entries > MAX_UNZIP_ENTRIES
+  assert.throws(() => unzipStore(manyEntries), /girdi sınırı/);
 });

@@ -28,6 +28,10 @@ export function isBlockedEndpointHost(hostname) {
   return isBlockedHostname(hostname, { allowLoopback: allowLoopback() });
 }
 
+function allowHttp() {
+  return process.env.DORA_ALLOW_HTTP_SIEM === '1';
+}
+
 function assertEndpoint(endpoint) {
   let u;
   try {
@@ -38,6 +42,11 @@ function assertEndpoint(endpoint) {
   if (!/^https?:$/.test(u.protocol)) throw new Error('yalnız http/https desteklenir');
   // bulut meta veri / döngü / bağlantı-yerel uç: kimlik bilgisi sızdırma ve SSRF riski
   if (isBlockedEndpointHost(u.hostname)) throw new Error(BLOCKED_MESSAGE);
+  const host = String(u.hostname).toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoop = host === 'localhost' || host === '::1' || /^127\./.test(host);
+  if (u.protocol !== 'https:' && !allowHttp() && !(isLoop && allowLoopback())) {
+    throw new Error('SIEM ucu https olmalı (şifresiz http için DORA_ALLOW_HTTP_SIEM=1 gerekir)');
+  }
   return u;
 }
 
