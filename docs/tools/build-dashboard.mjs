@@ -168,6 +168,7 @@ const head = (title, subtitle, right) => `
 
 const nav = (active) => `
   <nav>
+    <a href="/app/" class="nav-app">← Ana sayfaya dön</a>
     <a href="index.html" class="${active === 'index' ? 'on' : ''}">Genel bakış</a>
     <a href="processes.html" class="${active === 'processes' ? 'on' : ''}">Süreçler (${processes.length})</a>
     <a href="controls.html" class="${active === 'controls' ? 'on' : ''}">Kontroller (${controls.length})</a>
@@ -175,7 +176,6 @@ const nav = (active) => `
     <a href="glossary.html" class="${active === 'glossary' ? 'on' : ''}">Sözlük (${terms.length})</a>
     <a href="mapping.html" class="${active === 'mapping' ? 'on' : ''}">DORA eşlemesi (${articles.length})</a>
     <a href="sources.html" class="${active === 'sources' ? 'on' : ''}">Veri kaynakları</a>
-    <a href="../app/" class="nav-app">Uygulama ↗</a>
   </nav>`;
 
 const page = (title, content) => `<!doctype html>
@@ -563,7 +563,7 @@ function buildEnglishTwins() {
     [/Sözlük \(/g, 'Glossary ('],
     [/DORA eşlemesi \(/g, 'DORA mapping ('],
     [/Veri kaynakları/g, 'Data sources'],
-    [/Uygulama ↗/g, 'App ↗'],
+    [/← Ana sayfaya dön/g, '← Back to app'],
     [/Depodaki YAML dosyalarından üretildi/g, 'Generated from the YAML files in the repository'],
     [/Süreç Kütüphanesi/g, 'Process Library'],
     [/Kontrol Kataloğu/g, 'Control Catalogue'],
