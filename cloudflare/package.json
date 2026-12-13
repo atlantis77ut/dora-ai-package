@@ -1,0 +1,14 @@
+{
+  "name": "dora-ai-package-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:assets": "node build-assets.mjs",
+    "deploy": "node build-assets.mjs && cf deploy"
+  },
+  "devDependencies": {
+    "cf": "^1.1.0",
+    "wrangler": "^4.0.0"
+  }
+}

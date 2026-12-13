@@ -27,3 +27,6 @@ onboarding/license/dev-private.pem
 !onboarding/license/public-key.pem
 # yerel güvenlik inceleme raporu (sömürü adımları içerebilir)
 GUVENLIK-RAPORU.md
+cloudflare/.cloudflare/
+cloudflare/public/
+cloudflare/catalogs.generated.mjs
