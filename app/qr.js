@@ -244,16 +244,17 @@ function buildMatrix(ver, codewords) {
   ];
 
   const writeFormat = (grid, maskId) => {
-    // ECC-M = 00
+    // ISO/IEC 18004 Figure 25: ECC-M = 00; bit 14 (MSB) -> (8,0) ve (size-1,8), bit 0 (LSB) -> (0,8) ve (8,size-1)
     const fmt = bchFormat((0b00 << 3) | maskId);
     const set = (r, c, b) => { grid[r][c] = b ? 1 : -1; };
-    for (let i = 0; i <= 5; i++) set(8, i, (fmt >>> i) & 1);
-    set(8, 7, (fmt >>> 6) & 1);
+    for (let i = 0; i <= 5; i++) set(8, i, (fmt >>> (14 - i)) & 1);
+    set(8, 7, (fmt >>> 8) & 1);
     set(8, 8, (fmt >>> 7) & 1);
-    set(7, 8, (fmt >>> 8) & 1);
-    for (let i = 9; i < 15; i++) set(14 - i, 8, (fmt >>> i) & 1);
-    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, (fmt >>> i) & 1);
-    for (let i = 8; i < 15; i++) set(8, size - 15 + i, (fmt >>> i) & 1);
+    set(7, 8, (fmt >>> 6) & 1);
+    for (let i = 0; i <= 5; i++) set(5 - i, 8, (fmt >>> (5 - i)) & 1);
+    for (let i = 0; i <= 6; i++) set(size - 1 - i, 8, (fmt >>> (14 - i)) & 1);
+    grid[size - 8][8] = 1; // sabit siyah modül
+    for (let i = 0; i <= 7; i++) set(8, size - 8 + i, (fmt >>> (7 - i)) & 1);
   };
 
   let bestGrid = null;
