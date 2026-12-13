@@ -3,6 +3,7 @@
 
 import { t, LANGS, normalizeLang, helpSteps } from './i18n.js';
 import { translateUi } from './i18n-ui.js';
+import { qrSvg } from './qr.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view');
@@ -2209,12 +2210,15 @@ function bindGuvenlik() {
       $('#tfaBox').innerHTML = `
         <div class="card" style="background:#0f1626;margin-top:14px">
           <h2>1) Uygulamaya ekleyin</h2>
-          <p class="sub">Telefonunuzda Google Authenticator, Microsoft Authenticator veya 1Password açın;
-            <b>“Kurulum anahtarını gir”</b> seçeneğini kullanıp aşağıdaki anahtarı yazın (4’lü gruplar halinde,
-            boşluklar önemsiz).</p>
-          <p class="sub">Manuel anahtar:</p>
-          <p class="mono" style="font-size:16px;letter-spacing:1px;word-break:break-all;background:#0c1322;
-             border:1px solid var(--line);border-radius:10px;padding:12px">${esc((r.secret.match(/.{1,4}/g) ?? [r.secret]).join(' '))}</p>
+          <p class="sub">Telefonunuzda Google Authenticator, Microsoft Authenticator veya 1Password ile aşağıdaki <b>QR kodu okutun</b> (veya manuel anahtarı girin):</p>
+          <div style="margin:12px 0;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+            <div style="padding:6px;background:#fff;border-radius:12px;display:inline-block">${qrSvg(r.otpauth, { px: 196 })}</div>
+            <div style="flex:1;min-width:200px">
+              <p class="sub" style="margin-top:0">Manuel anahtar (Zamana dayalı / TOTP):</p>
+              <p class="mono" style="font-size:15px;letter-spacing:1px;word-break:break-all;background:#0c1322;
+                 border:1px solid var(--line);border-radius:10px;padding:12px">${esc((r.secret.match(/.{1,4}/g) ?? [r.secret]).join(' '))}</p>
+            </div>
+          </div>
           <p class="sub">Bazı uygulamalar bağlantıyı doğrudan kabul eder:
             <span class="mono" style="word-break:break-all;font-size:11px">${esc(r.otpauth)}</span></p>
           <h2>2) Kodu doğrulayın</h2>
