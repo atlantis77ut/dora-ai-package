@@ -21,6 +21,8 @@ export default defineConfig({
       }),
       ASSETS: bindings.assets(),
       DORA_PUBLIC_URL: bindings.text('https://kontratbank.com'),
+      TURNSTILE_SITE_KEY: bindings.text('0x4AAAAAAGuEWLNM-n_8adjh'),
+      TURNSTILE_HOSTNAMES: bindings.text('kontratbank.com,www.kontratbank.com'),
     },
     domains: ['kontratbank.com', 'www.kontratbank.com'],
   },

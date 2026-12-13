@@ -30,7 +30,7 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 const DEFAULT_SETTINGS = {
@@ -189,8 +189,12 @@ function masterKeyBuf(env) {
   return crypto.createHash('sha256').update(raw, 'utf8').digest();
 }
 
-async function loadSecrets(env) {
-  const doc = await kvGet(env.DB, 'secrets', {});
+function kvKey(tid, key) {
+  return !tid || tid === 'default' ? key : `t:${tid}:${key}`;
+}
+
+async function loadSecrets(env, tid = 'default') {
+  const doc = await kvGet(env.DB, kvKey(tid, 'secrets'), {});
   if (doc && doc._enc === 'aes-256-gcm') {
     const key = masterKeyBuf(env);
     if (!key) throw new Error('secrets şifreli — DORA_MASTER_KEY gerekli');
@@ -202,24 +206,26 @@ async function loadSecrets(env) {
   return doc ?? {};
 }
 
-async function saveSecrets(env, sec) {
+async function saveSecrets(env, tid, sec) {
+  const k = kvKey(tid, 'secrets');
   const key = masterKeyBuf(env);
   if (key) {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const enc = Buffer.concat([cipher.update(JSON.stringify(sec), 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
-    await kvSet(env.DB, 'secrets', { _enc: 'aes-256-gcm', iv: iv.toString('base64'), tag: tag.toString('base64'), data: enc.toString('base64') });
+    await kvSet(env.DB, k, { _enc: 'aes-256-gcm', iv: iv.toString('base64'), tag: tag.toString('base64'), data: enc.toString('base64') });
     return;
   }
-  await kvSet(env.DB, 'secrets', sec);
+  await kvSet(env.DB, k, sec);
 }
 
-async function loadSettings(env) {
-  const s = await kvGet(env.DB, 'settings', null);
+async function loadSettings(env, tid = 'default') {
+  const k = kvKey(tid, 'settings');
+  const s = await kvGet(env.DB, k, null);
   if (!s) {
     const init = structuredClone(DEFAULT_SETTINGS);
-    await kvSet(env.DB, 'settings', init);
+    await kvSet(env.DB, k, init);
     return init;
   }
   for (const def of DEFAULT_SETTINGS.integrations) {
@@ -228,9 +234,9 @@ async function loadSettings(env) {
   return s;
 }
 
-async function saveSettings(env, s) {
+async function saveSettings(env, tid, s) {
   s.updated_at = new Date().toISOString();
-  await kvSet(env.DB, 'settings', s);
+  await kvSet(env.DB, kvKey(tid, 'settings'), s);
 }
 
 async function sessionSecret(env) {
@@ -254,18 +260,40 @@ async function ensureBootstrapToken(env) {
   return tok;
 }
 
-async function addAudit(env, user, action, target = '') {
+async function addAudit(env, tid, user, action, target = '') {
   const at = new Date().toISOString();
+  const tenantId = tid || 'default';
   const u = auditField(user ?? '-', 80);
   const a = auditField(action, 60);
   const t = auditField(target);
-  await env.DB.prepare('INSERT INTO audit_log (at, user, action, target) VALUES (?, ?, ?, ?)').bind(at, u, a, t).run();
-  console.log(JSON.stringify({ type: 'audit', at, user: u, action: a, target: t }));
+  await env.DB.prepare('INSERT INTO audit_log (tenant_id, at, user, action, target) VALUES (?, ?, ?, ?, ?)').bind(tenantId, at, u, a, t).run();
+  console.log(JSON.stringify({ type: 'audit', tenant_id: tenantId, at, user: u, action: a, target: t }));
 }
 
-async function listAudit(env, limit = 100) {
-  const r = await env.DB.prepare('SELECT at, user, action, target FROM audit_log ORDER BY id DESC LIMIT ?').bind(limit).all();
+async function listAudit(env, tid, limit = 100) {
+  const r = await env.DB.prepare('SELECT at, user, action, target FROM audit_log WHERE tenant_id = ? ORDER BY id DESC LIMIT ?').bind(tid || 'default', limit).all();
   return r.results ?? [];
+}
+
+async function verifyTurnstile(env, token, ip, expectedAction = 'signup') {
+  const secret = String(env.TURNSTILE_SECRET ?? '').trim();
+  const hosts = new Set(String(env.TURNSTILE_HOSTNAMES ?? '').split(',').map((h) => h.trim()).filter(Boolean));
+  if (!secret || typeof token !== 'string' || token.length === 0 || token.length > 2048 || hosts.size === 0) {
+    return false;
+  }
+  try {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
+      body: new URLSearchParams({ secret, response: token, remoteip: ip }),
+    });
+    if (!r.ok) return false;
+    const res = await r.json();
+    return Boolean(res.success === true && res.action === expectedAction && hosts.has(res.hostname));
+  } catch {
+    return false;
+  }
 }
 
 // ── hız sınırlama (D1) ───────────────────────────────────
@@ -316,6 +344,7 @@ function unsignToken(secret, token) {
 function publicUser(u) {
   return {
     id: u.id,
+    tenant_id: u.tenant_id || 'default',
     username: u.username,
     name: u.name,
     role: u.role,
@@ -342,7 +371,7 @@ async function verifySession(env, token) {
   if (rev) return null;
   const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(p.uid).first();
   if (!u || p.pv !== u.hash.slice(0, 8)) return null;
-  return { ...p, user: publicUser(u), _row: u };
+  return { ...p, tenant_id: u.tenant_id || 'default', user: publicUser(u), _row: u };
 }
 
 // ── oturum ve artefakt yardımcıları ──────────────────────
@@ -352,40 +381,43 @@ function publicSession(s) {
   return { ...s, license: { ...license, token_set: true } };
 }
 
-async function listSessions(env) {
-  const rows = (await env.DB.prepare('SELECT session_id, data FROM sessions ORDER BY created_at DESC').all()).results ?? [];
-  const counts = (await env.DB.prepare('SELECT session_id, COUNT(*) as c FROM artifacts GROUP BY session_id').all()).results ?? [];
+async function listSessions(env, tid) {
+  const tenantId = tid || 'default';
+  const rows = (await env.DB.prepare('SELECT session_id, data FROM sessions WHERE tenant_id = ? ORDER BY created_at DESC').bind(tenantId).all()).results ?? [];
+  const counts = (await env.DB.prepare('SELECT session_id, COUNT(*) as c FROM artifacts WHERE tenant_id = ? GROUP BY session_id').bind(tenantId).all()).results ?? [];
   const cmap = new Map(counts.map((r) => [r.session_id, r.c]));
   return rows.map((r) => ({ ...publicSession(JSON.parse(r.data)), artifacts: cmap.get(r.session_id) ?? 0 }));
 }
 
-async function getSession(env, id) {
+async function getSession(env, tid, id) {
   if (!validSessionId(id)) return null;
-  const row = await env.DB.prepare('SELECT data FROM sessions WHERE session_id = ?').bind(id).first();
+  const row = await env.DB.prepare('SELECT data FROM sessions WHERE session_id = ? AND tenant_id = ?').bind(id, tid || 'default').first();
   return row ? JSON.parse(row.data) : null;
 }
 
-async function saveSession(env, s) {
+async function saveSession(env, tid, s) {
   const now = new Date().toISOString();
-  await env.DB.prepare('INSERT INTO sessions (session_id, data, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at')
-    .bind(s.session_id, JSON.stringify(s), s.created_at ?? now, now).run();
+  const tenantId = tid || 'default';
+  await env.DB.prepare('INSERT INTO sessions (session_id, tenant_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at')
+    .bind(s.session_id, tenantId, JSON.stringify(s), s.created_at ?? now, now).run();
 }
 
-async function getArtifact(env, sessionId, name, fallback = null) {
-  const row = await env.DB.prepare('SELECT data FROM artifacts WHERE session_id = ? AND name = ?').bind(sessionId, name).first();
+async function getArtifact(env, tid, sessionId, name, fallback = null) {
+  const row = await env.DB.prepare('SELECT data FROM artifacts WHERE session_id = ? AND tenant_id = ? AND name = ?').bind(sessionId, tid || 'default', name).first();
   if (!row) return fallback;
   try { return JSON.parse(row.data); } catch { return row.data; }
 }
 
-async function setArtifact(env, sessionId, name, value) {
+async function setArtifact(env, tid, sessionId, name, value) {
   const raw = typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n';
   const now = new Date().toISOString();
-  await env.DB.prepare('INSERT INTO artifacts (session_id, name, data, size, modified) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, name) DO UPDATE SET data=excluded.data, size=excluded.size, modified=excluded.modified')
-    .bind(sessionId, name, raw, Buffer.byteLength(raw), now).run();
+  const tenantId = tid || 'default';
+  await env.DB.prepare('INSERT INTO artifacts (session_id, tenant_id, name, data, size, modified) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, name) DO UPDATE SET data=excluded.data, size=excluded.size, modified=excluded.modified')
+    .bind(sessionId, tenantId, name, raw, Buffer.byteLength(raw), now).run();
 }
 
-async function listArtifacts(env, sessionId) {
-  const r = await env.DB.prepare('SELECT name, size, modified FROM artifacts WHERE session_id = ? ORDER BY name ASC').bind(sessionId).all();
+async function listArtifacts(env, tid, sessionId) {
+  const r = await env.DB.prepare('SELECT name, size, modified FROM artifacts WHERE session_id = ? AND tenant_id = ? ORDER BY name ASC').bind(sessionId, tid || 'default').all();
   return r.results ?? [];
 }
 
@@ -434,15 +466,16 @@ function zipStore(entries, now = new Date()) {
   return Buffer.concat([...locals, cd, eocd]);
 }
 
-async function evidenceKeyPair(env) {
-  let kp = await kvGet(env.DB, 'evidence_keypair', null);
+async function evidenceKeyPair(env, tid = 'default') {
+  const k = kvKey(tid, 'evidence_keypair');
+  let kp = await kvGet(env.DB, k, null);
   if (!kp) {
     const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
     kp = {
       priv: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
       pub: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     };
-    await kvSet(env.DB, 'evidence_keypair', kp);
+    await kvSet(env.DB, k, kp);
   }
   return kp;
 }
@@ -464,40 +497,40 @@ function verifyLicenseToken(token, pubPem) {
 }
 
 // ── kapı değerlendirme (C1-C6) ───────────────────────────
-async function evaluateGate(env, phase, session) {
+async function evaluateGate(env, tid, phase, session) {
   const sid = session.session_id;
   const results = [];
   const push = (id, pass, detail) => results.push({ id, pass: Boolean(pass), detail });
   if (phase === 'C1') {
     const licOk = session.license?.mode === 'commercial' || (session.license?.mode === 'trial' && new Date(session.license.expires_at).getTime() > Date.now());
     push('C1-0', licOk, licOk ? 'lisans geçerli' : 'deneme süresi dolmuş');
-    const bsc = await getArtifact(env, sid, 'business-service-catalogue.json', null);
+    const bsc = await getArtifact(env, tid, sid, 'business-service-catalogue.json', null);
     push('C1-1', Boolean(session.tier), session.tier ? `tier=${session.tier}` : 'tier eksik');
     push('C1-2', Boolean(session.regulator), session.regulator ? `regülatör=${session.regulator}` : 'regülatör eksik');
     push('C1-3', Array.isArray(bsc?.services) && bsc.services.length > 0, `${bsc?.services?.length ?? 0} hizmet`);
   } else if (phase === 'C2') {
-    const tol = await getArtifact(env, sid, 'impact-tolerances.json', null);
+    const tol = await getArtifact(env, tid, sid, 'impact-tolerances.json', null);
     push('C2-1', Array.isArray(tol?.tolerances) && tol.tolerances.length > 0, `${tol?.tolerances?.length ?? 0} tolerans`);
   } else if (phase === 'C3') {
-    const inv = await getArtifact(env, sid, 'ict-inventory.json', null);
-    const ag = await getArtifact(env, sid, 'agent-activation.json', null);
-    const mp = await getArtifact(env, sid, 'orl-mapping.json', null);
+    const inv = await getArtifact(env, tid, sid, 'ict-inventory.json', null);
+    const ag = await getArtifact(env, tid, sid, 'agent-activation.json', null);
+    const mp = await getArtifact(env, tid, sid, 'orl-mapping.json', null);
     push('C3-1', Array.isArray(inv?.assets) && inv.assets.length > 0, `${inv?.assets?.length ?? 0} varlık`);
     const indOk = Array.isArray(ag?.independence_checks) && ag.independence_checks.every((c) => c.result === 'PASS');
     push('C3-2', Array.isArray(ag?.activated) && ag.activated.length > 0 && indOk, indOk ? 'bağımsızlık kontrolleri PASS' : 'bağımsızlık kontrolü başarısız');
     push('C3-3', Array.isArray(mp?.unowned_codes) && mp.unowned_codes.length === 0, `sahipsiz kod: ${mp?.unowned_codes?.length ?? '?'}`);
   } else if (phase === 'C4') {
-    const sc = await getArtifact(env, sid, 'scenario-results.json', null);
+    const sc = await getArtifact(env, tid, sid, 'scenario-results.json', null);
     push('C4-1', (sc?.classification_accuracy ?? 0) >= 85, `doğruluk %${sc?.classification_accuracy ?? 0}`);
     push('C4-2', sc?.sla_violations === 0, `SLA ihlali: ${sc?.sla_violations ?? '?'}`);
     push('C4-3', sc?.audit_chain_verified === true, sc?.audit_chain_verified ? 'zincir doğrulandı' : 'zincir doğrulanmadı');
   } else if (phase === 'C5') {
-    const gap = await getArtifact(env, sid, 'gap-analysis.json', null);
+    const gap = await getArtifact(env, tid, sid, 'gap-analysis.json', null);
     push('C5-1', Boolean(gap), gap ? 'öz değerlendirme var' : 'gap-analysis.json yok');
     push('C5-2', (gap?.high_severity ?? 1) === 0 || (gap?.risk_acceptance?.length ?? 0) >= (gap?.high_severity ?? 0), `yüksek=${gap?.high_severity ?? '?'}, kabul=${gap?.risk_acceptance?.length ?? 0}`);
     push('C5-3', Boolean(gap?.independent_review_signed_by), gap?.independent_review_signed_by ? `imza: ${gap.independent_review_signed_by}` : 'bağımsız onay imzası yok');
   } else if (phase === 'C6') {
-    const live = await getArtifact(env, sid, 'go-live.json', null);
+    const live = await getArtifact(env, tid, sid, 'go-live.json', null);
     push('C6-0', session.license?.mode === 'commercial', session.license?.mode === 'commercial' ? 'ticari lisans etkin' : 'deneme modu — C6 için ticari lisans gerekli');
     push('C6-1', Boolean(live?.decided_at), live ? 'canlıya geçiş kaydı var' : 'go-live.json yok');
   } else {
@@ -537,7 +570,83 @@ async function handleApi(req, env, urlPath, method) {
   if (normPath === '/api/auth/status' && method === 'GET') {
     const count = (await env.DB.prepare('SELECT COUNT(*) as c FROM users').first())?.c ?? 0;
     if (count === 0) await ensureBootstrapToken(env);
-    return jsonRes(req, 200, { needsBootstrap: count === 0, version: BUNDLE.version });
+    return jsonRes(req, 200, {
+      needsBootstrap: count === 0,
+      selfSignup: true,
+      turnstileSiteKey: String(env.TURNSTILE_SITE_KEY ?? ''),
+      version: BUNDLE.version,
+    });
+  }
+
+  // Herkese açık self-signup (izole kiracı / multi-tenant + Cloudflare Turnstile)
+  if (normPath === '/api/auth/register' && method === 'POST') {
+    const ip = clientIp(req);
+    const key = 'reg:' + ip;
+    if (await throttled(env, key)) {
+      return jsonRes(req, 429, { ok: false, error: 'çok fazla kayıt denemesi — bir süre sonra tekrar deneyin' });
+    }
+    const body = await readJsonBody(req);
+    const tsToken = body['cf-turnstile-response'] ?? body.turnstile_token ?? '';
+    const tsOk = await verifyTurnstile(env, tsToken, ip, 'signup');
+    if (!tsOk) {
+      await recordFailure(env, key, { limit: 5, lockMs: 10 * 60_000 });
+      return jsonRes(req, 403, { ok: false, error: 'bot doğrulaması (Turnstile) başarısız — sayfayı yenileyip tekrar deneyin' });
+    }
+    const email = String(body.username ?? '').trim().toLowerCase().slice(0, 60);
+    const company = String(body.company ?? '').trim().slice(0, 120);
+    const name = String(body.name ?? '').trim().slice(0, 80) || email.split('@')[0];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonRes(req, 400, { ok: false, error: 'geçerli bir kurumsal e-posta adresi girin' });
+    }
+    if (!company || company.length < 2) {
+      return jsonRes(req, 400, { ok: false, error: 'kurum adı en az 2 karakter olmalı' });
+    }
+    if (String(body.password ?? '').length < MIN_PASSWORD) {
+      return jsonRes(req, 400, { ok: false, error: `parola en az ${MIN_PASSWORD} karakter olmalı` });
+    }
+    const exists = await env.DB.prepare('SELECT id FROM users WHERE lower(username) = ?').bind(email).first();
+    if (exists) {
+      await recordFailure(env, key, { limit: 10, lockMs: 10 * 60_000 });
+      return jsonRes(req, 409, { ok: false, error: 'bu e-posta adresiyle zaten bir hesap var' });
+    }
+    const tid = 'tnt-' + crypto.randomBytes(6).toString('hex');
+    const now = new Date().toISOString();
+    await env.DB.prepare('INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)').bind(tid, company, now).run();
+    const { salt, hash } = await hashPassword(body.password);
+    const u = {
+      id: 'usr-' + crypto.randomBytes(8).toString('hex'),
+      tenant_id: tid,
+      username: email,
+      name,
+      role: 'admin',
+      salt,
+      hash,
+      totp_enabled: 0,
+      created_at: now,
+      last_login: now,
+    };
+    await env.DB.prepare('INSERT INTO users (id, tenant_id, username, name, role, salt, hash, created_at, last_login) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(u.id, u.tenant_id, u.username, u.name, u.role, u.salt, u.hash, u.created_at, u.last_login).run();
+
+    // Yeni kiracı için izole kurum profili + başlangıç deneme oturumu
+    const sid = `ob-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex')}`;
+    const starterSession = {
+      session_id: sid, mode: 'app', tier: 'tier2', regulator: 'BDDK',
+      created_at: now, current_phase: 'C1', phases: {},
+      license: { mode: 'trial', expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+    };
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.institution.name = company;
+    settings.institution.tier = 'tier2';
+    settings.institution.regulator = 'BDDK';
+    settings.active_session = sid;
+    await saveSettings(env, tid, settings);
+    await saveSession(env, tid, starterSession);
+    await setArtifact(env, tid, sid, 'institution-profile.json', { institution: company, tier: 'tier2', determined_at: now });
+    await setArtifact(env, tid, sid, 'jurisdiction.json', { jurisdiction: 'TR', regulator: 'BDDK' });
+    await addAudit(env, tid, u.username, 'register', company);
+    const tok = makeSessionToken(await sessionSecret(env), u, { hours: 8 });
+    return jsonRes(req, 201, { ok: true, user: publicUser(u), tenant_id: tid }, {}, [sessionCookie(req, tok, 8 * 3600)]);
   }
 
   if (normPath === '/api/auth/bootstrap' && method === 'POST') {
@@ -571,7 +680,7 @@ async function handleApi(req, env, urlPath, method) {
       .bind(u.id, u.username, u.name, u.role, u.salt, u.hash, u.created_at, u.last_login).run();
     await env.DB.prepare("DELETE FROM kv_store WHERE key = 'bootstrap_token'").run();
     await clearFailures(env, key);
-    await addAudit(env, u.username, 'bootstrap', 'ilk yönetici');
+    await addAudit(env, 'default', u.username, 'bootstrap', 'ilk yönetici');
     const tok = makeSessionToken(await sessionSecret(env), u, { hours: 8 });
     return jsonRes(req, 201, { ok: true, user: publicUser(u) }, {}, [sessionCookie(req, tok, 8 * 3600)]);
   }
@@ -602,18 +711,19 @@ async function handleApi(req, env, urlPath, method) {
       await recordFailure(env, ipKey);
       await recordFailure(env, userKey, { limit: 20, lockMs: 5 * 60_000 });
       await recordFailure(env, sprayKey, { limit: 30, lockMs: 5 * 60_000 });
-      await addAudit(env, uname || '-', 'login_failed', ip);
+      await addAudit(env, u?.tenant_id || 'default', uname || '-', 'login_failed', ip);
       return jsonRes(req, 401, { ok: false, error: 'kullanıcı adı veya parola hatalı' });
     }
     await clearFailures(env, ipKey);
-    const hours = Number((await loadSettings(env)).session_hours) || 8;
+    const utid = u.tenant_id || 'default';
+    const hours = Number((await loadSettings(env, utid)).session_hours) || 8;
     const dev = signToken(sec, { uid: u.id, stage: 'device', pv: u.hash.slice(0, 8), exp: Date.now() + DEVICE_TTL_MS });
     if (u.totp_enabled) {
       const challenge = signToken(sec, { uid: u.id, stage: 'otp', jti: crypto.randomBytes(12).toString('base64url'), exp: Date.now() + OTP_CHALLENGE_MS });
       return jsonRes(req, 200, { ok: true, otp_required: true, challenge }, {}, [deviceCookie(req, dev)]);
     }
     await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?').bind(new Date().toISOString(), u.id).run();
-    await addAudit(env, u.username, 'login');
+    await addAudit(env, utid, u.username, 'login');
     const tok = makeSessionToken(sec, u, { hours });
     return jsonRes(req, 200, { ok: true, user: publicUser(u) }, {}, [sessionCookie(req, tok, hours * 3600), deviceCookie(req, dev)]);
   }
@@ -623,13 +733,13 @@ async function handleApi(req, env, urlPath, method) {
     if (me) {
       const exp = Number.isFinite(me.at) ? me.at + SESSION_ABSOLUTE_MAX_MS : Date.now() + SESSION_ABSOLUTE_MAX_MS;
       await env.DB.prepare('INSERT OR REPLACE INTO revoked_sessions (sid, exp) VALUES (?, ?)').bind(me.sid, exp).run();
-      await addAudit(env, me.user.username, 'logout');
+      await addAudit(env, me.tenant_id, me.user.username, 'logout');
     }
     return jsonRes(req, 200, { ok: true }, {}, [clearCookie(req)]);
   }
 
   if (normPath === '/api/auth/oidc/status' && method === 'GET') {
-    const cfg = (await loadSettings(env)).oidc ?? {};
+    const cfg = (await loadSettings(env, 'default')).oidc ?? {};
     return jsonRes(req, 200, { enabled: Boolean(cfg.enabled && cfg.issuer && cfg.client_id), issuer: cfg.issuer ?? null });
   }
 
@@ -644,14 +754,14 @@ async function handleApi(req, env, urlPath, method) {
     const rec = await env.DB.prepare('SELECT * FROM resets WHERE hash = ? AND used = 0 AND exp > ?').bind(h, Date.now()).first();
     if (!rec) {
       await recordFailure(env, key, { limit: 10 });
-      await addAudit(env, '-', 'reset_failed');
+      await addAudit(env, 'default', '-', 'reset_failed');
       return jsonRes(req, 400, { ok: false, error: 'bağlantı geçersiz veya süresi dolmuş' });
     }
     const { salt, hash } = await hashPassword(body.password);
     await env.DB.prepare('UPDATE resets SET used = 1, used_at = ? WHERE hash = ?').bind(new Date().toISOString(), h).run();
     await env.DB.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').bind(salt, hash, rec.uid).run();
-    const u = await env.DB.prepare('SELECT username FROM users WHERE id = ?').bind(rec.uid).first();
-    await addAudit(env, u?.username ?? '-', 'reset_completed', 'tek kullanımlık bağlantı');
+    const u = await env.DB.prepare('SELECT username, tenant_id FROM users WHERE id = ?').bind(rec.uid).first();
+    await addAudit(env, u?.tenant_id || 'default', u?.username ?? '-', 'reset_completed', 'tek kullanımlık bağlantı');
     return jsonRes(req, 200, { ok: true, username: u?.username ?? '' });
   }
 
@@ -668,6 +778,7 @@ async function handleApi(req, env, urlPath, method) {
     if (await throttled(env, key)) return jsonRes(req, 429, { ok: false, error: 'çok fazla deneme' });
     const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(p.uid).first();
     if (!u || !u.totp_enabled) return jsonRes(req, 401, { ok: false, error: 'kullanıcı yok' });
+    const utid = u.tenant_id || 'default';
     const clean = String(body.code ?? '').trim().toUpperCase();
     const hashes = JSON.parse(u.recovery_hashes || '[]');
     const rIdx = hashes.indexOf(hashCode(clean));
@@ -675,29 +786,30 @@ async function handleApi(req, env, urlPath, method) {
     const totpOk = step >= 0 && step > (Number(u.totp_last_step) || 0);
     if (!totpOk && rIdx < 0) {
       await recordFailure(env, key);
-      await addAudit(env, u.username, 'otp_failed');
+      await addAudit(env, utid, u.username, 'otp_failed');
       return jsonRes(req, 401, { ok: false, error: 'kod hatalı' });
     }
     await env.DB.prepare('INSERT OR REPLACE INTO used_challenges (jti, exp) VALUES (?, ?)').bind(p.jti, p.exp).run();
     if (rIdx >= 0) {
       hashes.splice(rIdx, 1);
       await env.DB.prepare('UPDATE users SET recovery_hashes = ?, last_login = ? WHERE id = ?').bind(JSON.stringify(hashes), new Date().toISOString(), u.id).run();
-      await addAudit(env, u.username, 'recovery_code_used');
+      await addAudit(env, utid, u.username, 'recovery_code_used');
     } else {
       await env.DB.prepare('UPDATE users SET totp_last_step = ?, last_login = ? WHERE id = ?').bind(step, new Date().toISOString(), u.id).run();
     }
     await clearFailures(env, key);
-    await addAudit(env, u.username, 'login');
-    const hours = Number((await loadSettings(env)).session_hours) || 8;
+    await addAudit(env, utid, u.username, 'login');
+    const hours = Number((await loadSettings(env, utid)).session_hours) || 8;
     const tok = makeSessionToken(sec, u, { hours, via: p.via });
     return jsonRes(req, 200, { ok: true, user: publicUser(u) }, {}, [sessionCookie(req, tok, hours * 3600)]);
   }
 
-  // ── oturum zorunlu uçlar ───────────────────────────────
+  // ── oturum zorunlu uçlar (kiracı izolasyonlu) ──────────
   const me = await verifySession(env, parseCookies(req)[COOKIE]);
   if (!me) return jsonRes(req, 401, { ok: false, error: 'giriş gerekli' });
+  const tid = me.tenant_id;
   const sec = await sessionSecret(env);
-  const hours = Number((await loadSettings(env)).session_hours) || 8;
+  const hours = Number((await loadSettings(env, tid)).session_hours) || 8;
 
   if (normPath === '/api/auth/me' && method === 'GET') {
     return jsonRes(req, 200, { user: me.user, exp: me.exp, session_hours: hours });
@@ -729,7 +841,7 @@ async function handleApi(req, env, urlPath, method) {
     if (fail) return fail;
     const { salt, hash } = await hashPassword(body.password);
     await env.DB.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').bind(salt, hash, me.user.id).run();
-    await addAudit(env, me.user.username, 'password_change', 'kendi hesabı');
+    await addAudit(env, tid, me.user.username, 'password_change', 'kendi hesabı');
     const tok = makeSessionToken(sec, { ...me._row, hash }, { hours, sid: me.sid, at: me.at, via: me.via });
     return jsonRes(req, 200, { ok: true }, {}, [sessionCookie(req, tok, hours * 3600)]);
   }
@@ -762,7 +874,7 @@ async function handleApi(req, env, urlPath, method) {
     await env.DB.prepare('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_enabled = 1, totp_last_step = ?, recovery_hashes = ? WHERE id = ?')
       .bind(me._row.totp_pending, step, JSON.stringify(hashes), me.user.id).run();
     await clearFailures(env, key);
-    await addAudit(env, me.user.username, 'totp_enabled');
+    await addAudit(env, tid, me.user.username, 'totp_enabled');
     return jsonRes(req, 200, { ok: true, recovery_codes: codes });
   }
 
@@ -775,7 +887,7 @@ async function handleApi(req, env, urlPath, method) {
     }
     await env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_enabled = 0, totp_last_step = 0, recovery_hashes = '[]' WHERE id = ?")
       .bind(me.user.id).run();
-    await addAudit(env, me.user.username, 'totp_disabled');
+    await addAudit(env, tid, me.user.username, 'totp_disabled');
     return jsonRes(req, 200, { ok: true });
   }
 
@@ -789,9 +901,9 @@ async function handleApi(req, env, urlPath, method) {
   // ── denetim kaydı ──────────────────────────────────────
   if (normPath === '/api/audit' || normPath === '/api/audit.csv') {
     if (!isAdmin && !isAuditor) return jsonRes(req, 403, { ok: false, error: 'yönetici veya denetçi yetkisi gerekli' });
-    if (normPath === '/api/audit' && method === 'GET') return jsonRes(req, 200, { entries: await listAudit(env, 150) });
+    if (normPath === '/api/audit' && method === 'GET') return jsonRes(req, 200, { entries: await listAudit(env, tid, 150) });
     if (normPath === '/api/audit.csv' && method === 'GET') {
-      const rows = await listAudit(env, 1000);
+      const rows = await listAudit(env, tid, 1000);
       const csv = ['zaman,kullanici,islem,hedef'].concat(rows.map((e) => [e.at, e.user, e.action, e.target ?? ''].map(csvCell).join(','))).join('\n');
       return new Response('\uFEFF' + csv + '\n', {
         status: 200,
@@ -800,16 +912,16 @@ async function handleApi(req, env, urlPath, method) {
     }
   }
 
-  // ── kullanıcı yönetimi ─────────────────────────────────
+  // ── kullanıcı yönetimi (kiracıya özel) ─────────────────
   if (normPath.startsWith('/api/users')) {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     if (normPath === '/api/users' && method === 'GET') {
-      const list = (await env.DB.prepare('SELECT * FROM users ORDER BY created_at ASC').all()).results ?? [];
+      const list = (await env.DB.prepare('SELECT * FROM users WHERE tenant_id = ? ORDER BY created_at ASC').bind(tid).all()).results ?? [];
       return jsonRes(req, 200, { users: list.map(publicUser) });
     }
     if (normPath === '/api/users' && method === 'POST') {
       const body = await readJsonBody(req);
-      const uname = String(body.username ?? '').trim().slice(0, 40);
+      const uname = String(body.username ?? '').trim().slice(0, 60);
       if (!uname || String(body.password ?? '').length < MIN_PASSWORD) {
         return jsonRes(req, 400, { ok: false, error: `kullanıcı adı ve en az ${MIN_PASSWORD} karakterli parola gerekli` });
       }
@@ -817,32 +929,32 @@ async function handleApi(req, env, urlPath, method) {
       const exists = await env.DB.prepare('SELECT id FROM users WHERE lower(username) = ?').bind(uname.toLowerCase()).first();
       if (exists) return jsonRes(req, 400, { ok: false, error: 'bu kullanıcı adı zaten var' });
       const { salt, hash } = await hashPassword(body.password);
-      const u = { id: 'usr-' + crypto.randomBytes(8).toString('hex'), username: uname, name: String(body.name ?? uname).trim().slice(0, 80), role: body.role, salt, hash, created_at: new Date().toISOString(), last_login: null };
-      await env.DB.prepare('INSERT INTO users (id, username, name, role, salt, hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(u.id, u.username, u.name, u.role, u.salt, u.hash, u.created_at).run();
-      await addAudit(env, me.user.username, 'user_create', u.username);
+      const u = { id: 'usr-' + crypto.randomBytes(8).toString('hex'), tenant_id: tid, username: uname, name: String(body.name ?? uname).trim().slice(0, 80), role: body.role, salt, hash, created_at: new Date().toISOString(), last_login: null };
+      await env.DB.prepare('INSERT INTO users (id, tenant_id, username, name, role, salt, hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(u.id, u.tenant_id, u.username, u.name, u.role, u.salt, u.hash, u.created_at).run();
+      await addAudit(env, tid, me.user.username, 'user_create', u.username);
       return jsonRes(req, 201, { ok: true, user: publicUser(u), email: null });
     }
     const rl = normPath.match(/^\/api\/users\/([\w-]+)\/reset-link$/);
     if (rl && method === 'POST') {
-      const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(rl[1]).first();
+      const target = await env.DB.prepare('SELECT * FROM users WHERE id = ? AND tenant_id = ?').bind(rl[1], tid).first();
       if (!target) return jsonRes(req, 404, { ok: false, error: 'kullanıcı yok' });
       const token = crypto.randomBytes(32).toString('base64url');
       const exp = Date.now() + RESET_TTL_MS;
       await env.DB.prepare('INSERT INTO resets (hash, uid, exp, used, created_at) VALUES (?, ?, ?, 0, ?)')
         .bind(sha256Hex(token), target.id, exp, new Date().toISOString()).run();
       const url = `/app/#reset=${token}`;
-      await addAudit(env, me.user.username, 'reset_link', target.username);
+      await addAudit(env, tid, me.user.username, 'reset_link', target.username);
       return jsonRes(req, 200, { ok: true, username: target.username, token, url, full_url: `${publicBaseUrl(req, env)}${url}`, expires_at: new Date(exp).toISOString(), email: null });
     }
     const um = normPath.match(/^\/api\/users\/([\w-]+)$/);
     if (um && method === 'PATCH') {
       const body = await readJsonBody(req);
-      const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(um[1]).first();
+      const u = await env.DB.prepare('SELECT * FROM users WHERE id = ? AND tenant_id = ?').bind(um[1], tid).first();
       if (!u) return jsonRes(req, 404, { ok: false, error: 'kullanıcı yok' });
       let role = u.role;
       if (body.role && VALID_ROLES.includes(body.role) && body.role !== u.role) {
-        const admins = (await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first())?.c ?? 0;
+        const admins = (await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin' AND tenant_id = ?").bind(tid).first())?.c ?? 0;
         if (u.role === 'admin' && admins <= 1) return jsonRes(req, 400, { ok: false, error: 'son yöneticinin rolü değiştirilemez' });
         role = body.role;
       }
@@ -852,30 +964,31 @@ async function handleApi(req, env, urlPath, method) {
         if (String(body.password).length < MIN_PASSWORD) return jsonRes(req, 400, { ok: false, error: `parola en az ${MIN_PASSWORD} karakter` });
         ({ salt, hash } = await hashPassword(body.password));
       }
-      await env.DB.prepare('UPDATE users SET role = ?, name = ?, salt = ?, hash = ? WHERE id = ?').bind(role, name, salt, hash, u.id).run();
-      await addAudit(env, me.user.username, 'user_update', u.id);
+      await env.DB.prepare('UPDATE users SET role = ?, name = ?, salt = ?, hash = ? WHERE id = ? AND tenant_id = ?').bind(role, name, salt, hash, u.id, tid).run();
+      await addAudit(env, tid, me.user.username, 'user_update', u.id);
       return jsonRes(req, 200, { ok: true, user: publicUser({ ...u, role, name }) });
     }
     if (um && method === 'DELETE') {
-      const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(um[1]).first();
+      const u = await env.DB.prepare('SELECT * FROM users WHERE id = ? AND tenant_id = ?').bind(um[1], tid).first();
       if (!u) return jsonRes(req, 404, { ok: false, error: 'kullanıcı yok' });
-      const admins = (await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first())?.c ?? 0;
+      const admins = (await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin' AND tenant_id = ?").bind(tid).first())?.c ?? 0;
       if (u.role === 'admin' && admins <= 1) return jsonRes(req, 400, { ok: false, error: 'son yönetici silinemez' });
-      await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u.id).run();
-      await addAudit(env, me.user.username, 'user_delete', u.id);
+      await env.DB.prepare('DELETE FROM users WHERE id = ? AND tenant_id = ?').bind(u.id, tid).run();
+      await addAudit(env, tid, me.user.username, 'user_delete', u.id);
       return jsonRes(req, 200, { ok: true });
     }
   }
 
   // ── genel durum, katalog, arama, pano ──────────────────
   if (normPath === '/api/state' && method === 'GET') {
-    const settings = await loadSettings(env);
-    const secrets = await loadSecrets(env);
-    const sessions = await listSessions(env);
+    const settings = await loadSettings(env, tid);
+    const secrets = await loadSecrets(env, tid);
+    const sessions = await listSessions(env, tid);
     return jsonRes(req, 200, {
       version: BUNDLE.version,
       user: me.user,
       role: me.user.role,
+      tenant_id: tid,
       settings: { ...settings, integrations: settings.integrations.map((i) => ({ ...i, has_token: Boolean(secrets[i.id]) })) },
       sessions,
       activeSession: sessions.find((x) => x.session_id === settings.active_session) ?? sessions[0] ?? null,
@@ -908,15 +1021,15 @@ async function handleApi(req, env, urlPath, method) {
     return jsonRes(req, 200, { ok: true, query: q, count: results.length, results });
   }
   if (normPath === '/api/dashboard' && method === 'GET') {
-    const settings = await loadSettings(env);
-    const sessions = await listSessions(env);
+    const settings = await loadSettings(env, tid);
+    const sessions = await listSessions(env, tid);
     const active = sessions.find((x) => x.session_id === settings.active_session) ?? sessions[0] ?? null;
     const articles = BUNDLE.catalogs.articles;
     const covered = articles.filter((a) => a.status === 'covered').length;
     const partial = articles.filter((a) => a.status === 'partial').length;
     const gap = articles.filter((a) => a.status === 'gap').length;
-    const incidents = active ? ((await getArtifact(env, active.session_id, 'incidents.json', { incidents: [] }))?.incidents ?? []) : [];
-    const approvals = active ? ((await getArtifact(env, active.session_id, 'approvals.json', { approvals: [] }))?.approvals ?? []) : [];
+    const incidents = active ? ((await getArtifact(env, tid, active.session_id, 'incidents.json', { incidents: [] }))?.incidents ?? []) : [];
+    const approvals = active ? ((await getArtifact(env, tid, active.session_id, 'approvals.json', { approvals: [] }))?.approvals ?? []) : [];
     const now = Date.now();
     const overdue = [];
     for (const i of incidents) {
@@ -936,14 +1049,14 @@ async function handleApi(req, env, urlPath, method) {
       approvals: { pending: approvals.filter((a) => a.status === 'pending').length },
       artifacts: active?.artifacts ?? 0,
       session_id: active?.session_id ?? null,
-      audit: isAdmin || isAuditor ? await listAudit(env, 8) : [],
+      audit: isAdmin || isAuditor ? await listAudit(env, tid, 8) : [],
     });
   }
 
   // ── kurum profili & ayarlar ────────────────────────────
   if (normPath === '/api/institution' && method === 'PUT') {
     const body = await readJsonBody(req);
-    const s = await loadSettings(env);
+    const s = await loadSettings(env, tid);
     s.institution = {
       name: String(body.name ?? s.institution.name ?? '').slice(0, 200),
       tier: ['tier1', 'tier2', 'tier3'].includes(body.tier) ? body.tier : s.institution.tier,
@@ -951,8 +1064,8 @@ async function handleApi(req, env, urlPath, method) {
       jurisdiction: String(body.jurisdiction ?? s.institution.jurisdiction ?? 'TR').slice(0, 8),
       licenses: Array.isArray(body.licenses) ? body.licenses.map((x) => String(x).slice(0, 40)).slice(0, 12) : s.institution.licenses,
     };
-    await saveSettings(env, s);
-    await addAudit(env, me.user.username, 'institution_update', s.institution.name);
+    await saveSettings(env, tid, s);
+    await addAudit(env, tid, me.user.username, 'institution_update', s.institution.name);
     return jsonRes(req, 200, { ok: true, institution: s.institution });
   }
 
@@ -961,41 +1074,41 @@ async function handleApi(req, env, urlPath, method) {
     const body = await readJsonBody(req);
     const h = Number(body.session_hours);
     if (!Number.isFinite(h) || h < 1 || h > 168) return jsonRes(req, 400, { ok: false, error: 'oturum süresi 1-168 saat arası olmalı' });
-    const s = await loadSettings(env);
+    const s = await loadSettings(env, tid);
     s.session_hours = Math.round(h);
-    await saveSettings(env, s);
-    await addAudit(env, me.user.username, 'session_hours_update', String(s.session_hours));
+    await saveSettings(env, tid, s);
+    await addAudit(env, tid, me.user.username, 'session_hours_update', String(s.session_hours));
     return jsonRes(req, 200, { ok: true, session_hours: s.session_hours });
   }
 
   if (normPath === '/api/settings/approvals') {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    const s = await loadSettings(env);
+    const s = await loadSettings(env, tid);
     if (method === 'GET') return jsonRes(req, 200, { ok: true, two_person: s.approvals?.two_person !== false });
     if (method === 'PUT') {
       const body = await readJsonBody(req);
       s.approvals = { two_person: Boolean(body.two_person) };
-      await saveSettings(env, s);
-      await addAudit(env, me.user.username, 'approvals_update', s.approvals.two_person ? 'açık' : 'kapalı');
+      await saveSettings(env, tid, s);
+      await addAudit(env, tid, me.user.username, 'approvals_update', s.approvals.two_person ? 'açık' : 'kapalı');
       return jsonRes(req, 200, { ok: true, ...s.approvals });
     }
   }
 
   if (normPath === '/api/settings/siem-rules') {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    if (method === 'GET') return jsonRes(req, 200, { ok: true, rules: (await kvGet(env.DB, 'siem_rules', null)) ?? DEFAULT_KEYWORD_RULES });
+    if (method === 'GET') return jsonRes(req, 200, { ok: true, rules: (await kvGet(env.DB, kvKey(tid, 'siem_rules'), null)) ?? DEFAULT_KEYWORD_RULES });
     if (method === 'PUT') {
       const body = await readJsonBody(req);
       const rules = normalizeRules(body.rules);
-      await kvSet(env.DB, 'siem_rules', rules);
+      await kvSet(env.DB, kvKey(tid, 'siem_rules'), rules);
       return jsonRes(req, 200, { ok: true, rules });
     }
   }
 
   if (normPath === '/api/settings/oidc') {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    const s = await loadSettings(env);
-    if (method === 'GET') return jsonRes(req, 200, { ...(s.oidc ?? {}), client_secret_set: Boolean((await loadSecrets(env)).oidc_client_secret) });
+    const s = await loadSettings(env, tid);
+    if (method === 'GET') return jsonRes(req, 200, { ...(s.oidc ?? {}), client_secret_set: Boolean((await loadSecrets(env, tid)).oidc_client_secret) });
     if (method === 'PUT') {
       const body = await readJsonBody(req);
       const prev = String(s.oidc?.issuer ?? '').replace(/\/+$/, '');
@@ -1009,54 +1122,54 @@ async function handleApi(req, env, urlPath, method) {
         trust_email: Boolean(body.trust_email),
       };
       if (s.oidc.issuer) assertHttpsUrl(s.oidc.issuer, 'issuer');
-      await saveSettings(env, s);
-      const secrets = await loadSecrets(env);
+      await saveSettings(env, tid, s);
+      const secrets = await loadSecrets(env, tid);
       if (typeof body.client_secret === 'string' && body.client_secret.trim()) {
         secrets.oidc_client_secret = body.client_secret.trim();
-        await saveSecrets(env, secrets);
+        await saveSecrets(env, tid, secrets);
       } else if (prev !== s.oidc.issuer.replace(/\/+$/, '')) {
         delete secrets.oidc_client_secret;
-        await saveSecrets(env, secrets);
+        await saveSecrets(env, tid, secrets);
       }
-      await addAudit(env, me.user.username, 'oidc_update', s.oidc.issuer);
+      await addAudit(env, tid, me.user.username, 'oidc_update', s.oidc.issuer);
       return jsonRes(req, 200, { ok: true, oidc: s.oidc });
     }
   }
 
   if (normPath === '/api/settings/schedule') {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    const cur = (await kvGet(env.DB, 'schedule', null)) ?? { enabled: false, interval_minutes: 60, min_severity: 'high', last_run: null };
+    const cur = (await kvGet(env.DB, kvKey(tid, 'schedule'), null)) ?? { enabled: false, interval_minutes: 60, min_severity: 'high', last_run: null };
     if (method === 'GET') return jsonRes(req, 200, { ok: true, ...cur });
     if (method === 'PUT') {
       const body = await readJsonBody(req);
       cur.enabled = Boolean(body.enabled);
       cur.interval_minutes = Math.max(1, Math.min(1440, Number(body.interval_minutes) || 60));
       if (['low', 'medium', 'high'].includes(body.min_severity)) cur.min_severity = body.min_severity;
-      await kvSet(env.DB, 'schedule', cur);
+      await kvSet(env.DB, kvKey(tid, 'schedule'), cur);
       return jsonRes(req, 200, { ok: true, ...cur });
     }
   }
 
   if (normPath === '/api/settings/smtp' || normPath === '/api/settings/notifications' || normPath.startsWith('/api/outbox')) {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-    if (normPath === '/api/outbox' && method === 'GET') return jsonRes(req, 200, { ok: true, messages: (await kvGet(env.DB, 'outbox', [])) ?? [] });
-    if (normPath === '/api/outbox/clear' && method === 'POST') { await kvSet(env.DB, 'outbox', []); return jsonRes(req, 200, { ok: true }); }
-    const s = await loadSettings(env);
+    if (normPath === '/api/outbox' && method === 'GET') return jsonRes(req, 200, { ok: true, messages: (await kvGet(env.DB, kvKey(tid, 'outbox'), [])) ?? [] });
+    if (normPath === '/api/outbox/clear' && method === 'POST') { await kvSet(env.DB, kvKey(tid, 'outbox'), []); return jsonRes(req, 200, { ok: true }); }
+    const s = await loadSettings(env, tid);
     if (normPath === '/api/settings/notifications') {
       if (method === 'GET') return jsonRes(req, 200, { ok: true, enabled: false, recipients: [], ...(s.notifications ?? {}) });
       if (method === 'PUT') {
         const body = await readJsonBody(req);
         s.notifications = { enabled: Boolean(body.enabled), recipients: (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 20) };
-        await saveSettings(env, s);
+        await saveSettings(env, tid, s);
         return jsonRes(req, 200, { ok: true, ...s.notifications });
       }
     }
     if (normPath === '/api/settings/smtp') {
-      if (method === 'GET') return jsonRes(req, 200, { ...(s.smtp ?? {}), password_set: Boolean((await loadSecrets(env)).smtp_pass) });
+      if (method === 'GET') return jsonRes(req, 200, { ...(s.smtp ?? {}), password_set: Boolean((await loadSecrets(env, tid)).smtp_pass) });
       if (method === 'PUT') {
         const body = await readJsonBody(req);
         s.smtp = { enabled: Boolean(body.enabled), host: String(body.host ?? '').slice(0, 200), port: Number(body.port) || 587, from: String(body.from ?? '').slice(0, 200), user: String(body.user ?? '').slice(0, 200) };
-        await saveSettings(env, s);
+        await saveSettings(env, tid, s);
         return jsonRes(req, 200, { ok: true, smtp: s.smtp });
       }
     }
@@ -1064,8 +1177,8 @@ async function handleApi(req, env, urlPath, method) {
 
   // ── entegrasyonlar ─────────────────────────────────────
   if (normPath === '/api/integrations' && method === 'GET') {
-    const s = await loadSettings(env);
-    const secrets = await loadSecrets(env);
+    const s = await loadSettings(env, tid);
+    const secrets = await loadSecrets(env, tid);
     return jsonRes(req, 200, { integrations: s.integrations.map((i) => ({ ...i, has_token: Boolean(secrets[i.id]) })) });
   }
   const intMatch = normPath.match(/^\/api\/integrations\/([a-z0-9_-]+)(\/test)?$/);
@@ -1073,7 +1186,7 @@ async function handleApi(req, env, urlPath, method) {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const id = intMatch[1];
     const isTest = Boolean(intMatch[2]);
-    const s = await loadSettings(env);
+    const s = await loadSettings(env, tid);
     const item = s.integrations.find((i) => i.id === id);
     if (!item) return jsonRes(req, 404, { ok: false, error: 'entegrasyon bulunamadı' });
     if (method === 'PUT') {
@@ -1081,37 +1194,37 @@ async function handleApi(req, env, urlPath, method) {
       const prev = String(item.endpoint ?? '');
       item.vendor = String(body.vendor ?? item.vendor ?? '').slice(0, 60);
       item.endpoint = String(body.endpoint ?? item.endpoint ?? '').slice(0, 500);
-      const secrets = await loadSecrets(env);
+      const secrets = await loadSecrets(env, tid);
       if (typeof body.token !== 'string' && item.endpoint !== prev && originOf(prev) !== originOf(item.endpoint)) {
         delete secrets[id];
-        await saveSecrets(env, secrets);
+        await saveSecrets(env, tid, secrets);
         item.status = 'not_configured';
       }
       if (typeof body.token === 'string') {
         if (body.token.trim()) secrets[id] = body.token.trim(); else delete secrets[id];
-        await saveSecrets(env, secrets);
+        await saveSecrets(env, tid, secrets);
         item.status = body.token.trim() ? 'configured' : 'not_configured';
       }
-      await saveSettings(env, s);
-      await addAudit(env, me.user.username, 'integration_update', id);
-      return jsonRes(req, 200, { ok: true, integration: { ...item, has_token: Boolean((await loadSecrets(env))[id]) } });
+      await saveSettings(env, tid, s);
+      await addAudit(env, tid, me.user.username, 'integration_update', id);
+      return jsonRes(req, 200, { ok: true, integration: { ...item, has_token: Boolean((await loadSecrets(env, tid))[id]) } });
     }
     if (method === 'POST' && isTest) {
       try {
         const u = assertHttpsUrl(item.endpoint, 'endpoint');
-        const tok = (await loadSecrets(env))[id];
+        const tok = (await loadSecrets(env, tid))[id];
         const headers = { 'User-Agent': 'dora-ai-package/' + BUNDLE.version };
         if (tok && item.auth_type === 'token') headers.Authorization = 'Bearer ' + tok;
         const r = await fetch(u.toString(), { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
         const ok = r.status >= 200 && r.status < 500;
         item.last_test = { at: new Date().toISOString(), ok, detail: `uç yanıt verdi: HTTP ${r.status}` };
         item.status = ok ? 'verified' : 'error';
-        await saveSettings(env, s);
+        await saveSettings(env, tid, s);
         return jsonRes(req, ok ? 200 : 422, { ok, detail: item.last_test.detail, status: item.status });
       } catch (e) {
         item.last_test = { at: new Date().toISOString(), ok: false, detail: e.message };
         item.status = 'error';
-        await saveSettings(env, s);
+        await saveSettings(env, tid, s);
         return jsonRes(req, 422, { ok: false, detail: e.message, status: 'error' });
       }
     }
@@ -1122,13 +1235,13 @@ async function handleApi(req, env, urlPath, method) {
     if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
     const body = await readJsonBody(req);
     const id = String(body.session_id ?? '');
-    if (!(await getSession(env, id))) return jsonRes(req, 404, { ok: false, error: 'oturum bulunamadı' });
-    const s = await loadSettings(env);
+    if (!(await getSession(env, tid, id))) return jsonRes(req, 404, { ok: false, error: 'oturum bulunamadı' });
+    const s = await loadSettings(env, tid);
     s.active_session = id;
-    await saveSettings(env, s);
+    await saveSettings(env, tid, s);
     return jsonRes(req, 200, { ok: true, active_session: id });
   }
-  if (normPath === '/api/sessions' && method === 'GET') return jsonRes(req, 200, { sessions: await listSessions(env) });
+  if (normPath === '/api/sessions' && method === 'GET') return jsonRes(req, 200, { sessions: await listSessions(env, tid) });
   if (normPath === '/api/sessions' && method === 'POST') {
     const body = await readJsonBody(req);
     if (!body.tier) return jsonRes(req, 400, { ok: false, error: 'tier zorunlu (tier1|tier2|tier3)' });
@@ -1138,19 +1251,19 @@ async function handleApi(req, env, urlPath, method) {
       created_at: new Date().toISOString(), current_phase: 'C1', phases: {},
       license: { mode: 'trial', expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
     };
-    await saveSession(env, session);
-    await setArtifact(env, id, 'institution-profile.json', { institution: '', tier: body.tier, determined_at: session.created_at });
-    if (body.regulator) await setArtifact(env, id, 'jurisdiction.json', { jurisdiction: body.jurisdiction || 'TR', regulator: body.regulator });
+    await saveSession(env, tid, session);
+    await setArtifact(env, tid, id, 'institution-profile.json', { institution: '', tier: body.tier, determined_at: session.created_at });
+    if (body.regulator) await setArtifact(env, tid, id, 'jurisdiction.json', { jurisdiction: body.jurisdiction || 'TR', regulator: body.regulator });
     return jsonRes(req, 201, { ok: true, session });
   }
 
   const sm = normPath.match(/^\/api\/sessions\/([a-zA-Z0-9._-]+)(?:\/(artifacts|agents|inventory|gate|services|tolerances|mapping|scenarios|assessment|autonomy|golive|license|export|siem|incidents|approvals|reporting|report)(?:\/([\w.-]+))?)?$/);
   if (sm) {
     const [, sid, kind, sub] = sm;
-    const session = await getSession(env, sid);
+    const session = await getSession(env, tid, sid);
     if (!session) return jsonRes(req, 404, { ok: false, error: 'oturum bulunamadı' });
 
-    if (!kind && method === 'GET') return jsonRes(req, 200, { session: publicSession(session), artifacts: await listArtifacts(env, sid) });
+    if (!kind && method === 'GET') return jsonRes(req, 200, { session: publicSession(session), artifacts: await listArtifacts(env, tid, sid) });
 
     if (kind === 'artifacts' && sub) {
       const lower = sub.toLowerCase();
@@ -1158,16 +1271,16 @@ async function handleApi(req, env, urlPath, method) {
       const STRUCTURAL = new Set(['session.json', 'incidents.json', 'incident-record.json', 'siem-events.json', 'approvals.json', 'ingest-log.json', 'evidence-bundle.json']);
       if (STRUCTURAL.has(lower)) return jsonRes(req, 403, { ok: false, error: 'bu dosya ayrı uçtan yönetilir' });
       if (method === 'GET') {
-        const val = await getArtifact(env, sid, sub, null);
+        const val = await getArtifact(env, tid, sid, sub, null);
         if (val === null) return jsonRes(req, 404, { ok: false, error: 'artefakt yok' });
         return jsonRes(req, 200, { ok: true, name: sub, value: val });
       }
       if (method === 'PUT') {
         if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
         const body = await readJsonBody(req);
-        await setArtifact(env, sid, sub, body);
-        await addAudit(env, me.user.username, 'artifact_put', `${sid}/${sub}`);
-        return jsonRes(req, 200, { ok: true, name: sub, artifacts: await listArtifacts(env, sid) });
+        await setArtifact(env, tid, sid, sub, body);
+        await addAudit(env, tid, me.user.username, 'artifact_put', `${sid}/${sub}`);
+        return jsonRes(req, 200, { ok: true, name: sub, artifacts: await listArtifacts(env, tid, sid) });
       }
     }
 
@@ -1176,7 +1289,7 @@ async function handleApi(req, env, urlPath, method) {
       const list = Array.isArray(body.services) ? body.services : [];
       if (!list.length) return jsonRes(req, 400, { ok: false, error: 'en az bir hizmet gerekli' });
       const clean = list.slice(0, 200).map((s, i) => ({ id: String(s.id ?? `SVC-${String(i + 1).padStart(3, '0')}`).slice(0, 40), name: String(s.name ?? '').slice(0, 120), owner: String(s.owner ?? '').slice(0, 80), critical: Boolean(s.critical), assets: [] }));
-      await setArtifact(env, sid, 'business-service-catalogue.json', { services: clean });
+      await setArtifact(env, tid, sid, 'business-service-catalogue.json', { services: clean });
       return jsonRes(req, 200, { ok: true, count: clean.length, services: clean });
     }
 
@@ -1185,9 +1298,9 @@ async function handleApi(req, env, urlPath, method) {
       const rows = Array.isArray(body.tolerances) ? body.tolerances : [];
       if (!rows.length) return jsonRes(req, 400, { ok: false, error: 'en az bir tolerans satırı gerekli' });
       const clean = rows.slice(0, 200).map((r) => ({ service: String(r.service ?? '').slice(0, 40), mtd_hours: Math.max(0, Number(r.mtd_hours) || 0), rto_hours: Math.max(0, Number(r.rto_hours) || 0), rpo_hours: Math.max(0, Number(r.rpo_hours) || 0) }));
-      await setArtifact(env, sid, 'impact-tolerances.json', { tolerances: clean });
+      await setArtifact(env, tid, sid, 'impact-tolerances.json', { tolerances: clean });
       if (Array.isArray(body.thresholds) && body.thresholds.length) {
-        await setArtifact(env, sid, 'risk-appetite.json', { thresholds: body.thresholds.map((t) => ({ metric: String(t.metric ?? 'esik').slice(0, 60), max: Math.max(0, Number(t.max) || 0) })) });
+        await setArtifact(env, tid, sid, 'risk-appetite.json', { thresholds: body.thresholds.map((t) => ({ metric: String(t.metric ?? 'esik').slice(0, 60), max: Math.max(0, Number(t.max) || 0) })) });
       }
       return jsonRes(req, 200, { ok: true, count: clean.length });
     }
@@ -1199,7 +1312,7 @@ async function handleApi(req, env, urlPath, method) {
         : (Array.isArray(body.assets) ? body.assets : []).slice(0, 2000).map((a, i) => ({ id: String(a.id ?? `AST-${String(i + 1).padStart(3, '0')}`).slice(0, 40), name: String(a.name ?? '').slice(0, 120), criticality: ['critical', 'important', 'standard'].includes(a.criticality) ? a.criticality : 'standard', provider: String(a.provider ?? '').slice(0, 60) }));
       if (!assets.length) return jsonRes(req, 400, { ok: false, error: 'en az bir geçerli varlık gerekli' });
       const payload = { assets: assets.slice(0, 2000), assets_by_provider: assets.reduce((m, a) => { const k = a.provider || 'bilinmiyor'; m[k] = (m[k] ?? 0) + 1; return m; }, {}), reconciled_at: new Date().toISOString() };
-      await setArtifact(env, sid, 'ict-inventory.json', payload);
+      await setArtifact(env, tid, sid, 'ict-inventory.json', payload);
       return jsonRes(req, 200, { ok: true, count: assets.length, ...payload });
     }
 
@@ -1230,7 +1343,7 @@ async function handleApi(req, env, urlPath, method) {
         ],
         updated_at: new Date().toISOString(),
       };
-      await setArtifact(env, sid, 'agent-activation.json', payload);
+      await setArtifact(env, tid, sid, 'agent-activation.json', payload);
       return jsonRes(req, 200, { ok: true, ...payload });
     }
 
@@ -1238,12 +1351,12 @@ async function handleApi(req, env, urlPath, method) {
       const rows = BUNDLE.orlMapping.agent_process_mappings ?? [];
       const allCodes = new Set(); const byAgent = new Map();
       for (const r of rows) { const codes = (r.owned_processes ?? []).map((p) => p.process_code).filter(Boolean); byAgent.set(r.agent_id, codes); codes.forEach((c) => allCodes.add(c)); }
-      const act = await getArtifact(env, sid, 'agent-activation.json', {});
+      const act = await getArtifact(env, tid, sid, 'agent-activation.json', {});
       const activated = act?.activated ?? [];
       const owned = new Set();
       for (const a of activated) for (const c of byAgent.get(a) ?? []) owned.add(c);
       const payload = { owned_codes: [...owned].sort(), all_codes: [...allCodes].sort(), activated_agents: activated, unowned_codes: [...allCodes].filter((c) => !owned.has(c)).sort(), generated_at: new Date().toISOString() };
-      await setArtifact(env, sid, 'orl-mapping.json', payload);
+      await setArtifact(env, tid, sid, 'orl-mapping.json', payload);
       return jsonRes(req, 200, { ok: true, ...payload });
     }
 
@@ -1253,7 +1366,7 @@ async function handleApi(req, env, urlPath, method) {
       if (!runs.length) return jsonRes(req, 400, { ok: false, error: 'en az bir senaryo sonucu gerekli' });
       const clean = runs.slice(0, 20).map((r) => ({ scenario: String(r.scenario ?? '').slice(0, 60), accuracy: Math.max(0, Math.min(100, Number(r.accuracy) || 0)), sla_violations: Math.max(0, Number(r.sla_violations) || 0), audit_chain: Boolean(r.audit_chain), ran_at: new Date().toISOString() }));
       const payload = { runs: clean, classification_accuracy: Math.round(clean.reduce((s, r) => s + r.accuracy, 0) / clean.length), sla_violations: clean.reduce((s, r) => s + r.sla_violations, 0), audit_chain_verified: clean.every((r) => r.audit_chain), generated_at: new Date().toISOString() };
-      await setArtifact(env, sid, 'scenario-results.json', payload);
+      await setArtifact(env, tid, sid, 'scenario-results.json', payload);
       return jsonRes(req, 200, { ok: true, ...payload });
     }
 
@@ -1265,8 +1378,8 @@ async function handleApi(req, env, urlPath, method) {
       const high = articles.filter((a) => a.status === 'gap').length;
       const partial = articles.filter((a) => a.status === 'partial').length;
       const accepted = Array.isArray(body.risk_acceptance) ? body.risk_acceptance.map((x) => String(x).slice(0, 200)).slice(0, 20) : [];
-      await setArtifact(env, sid, 'coverage-matrix.json', { articles, summary: { covered: articles.length - high - partial, partial, gap: high }, generated_at: new Date().toISOString() });
-      await setArtifact(env, sid, 'gap-analysis.json', { high_severity: high, partial_count: partial, risk_acceptance: accepted, independent_review_signed_by: String(body.reviewer ?? '').slice(0, 80) || null, reviewed_at: new Date().toISOString() });
+      await setArtifact(env, tid, sid, 'coverage-matrix.json', { articles, summary: { covered: articles.length - high - partial, partial, gap: high }, generated_at: new Date().toISOString() });
+      await setArtifact(env, tid, sid, 'gap-analysis.json', { high_severity: high, partial_count: partial, risk_acceptance: accepted, independent_review_signed_by: String(body.reviewer ?? '').slice(0, 80) || null, reviewed_at: new Date().toISOString() });
       return jsonRes(req, 200, { ok: true, high_severity: high, partial, accepted: accepted.length });
     }
 
@@ -1274,7 +1387,7 @@ async function handleApi(req, env, urlPath, method) {
       if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const body = await readJsonBody(req);
       const grants = (Array.isArray(body.grants) ? body.grants : []).slice(0, 50).map((g) => ({ role: String(g.role ?? '').slice(0, 20), level: ['observe', 'recommend', 'act_with_approval', 'act_autonomous'].includes(g.level) ? g.level : 'observe', approved_by: String(g.approved_by ?? '').slice(0, 80) }));
-      await setArtifact(env, sid, 'autonomy-grant.json', { grants, generated_at: new Date().toISOString() });
+      await setArtifact(env, tid, sid, 'autonomy-grant.json', { grants, generated_at: new Date().toISOString() });
       return jsonRes(req, 200, { ok: true, count: grants.length, grants });
     }
 
@@ -1282,7 +1395,7 @@ async function handleApi(req, env, urlPath, method) {
       if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       const body = await readJsonBody(req);
       const payload = { shadow_days: Math.max(0, Number(body.shadow_days) || 0), semi_auto_days: Math.max(0, Number(body.semi_auto_days) || 0), mos_dashboard: Boolean(body.mos_dashboard), regwatch_agent: Boolean(body.regwatch_agent), annual_review_date: String(body.annual_review_date ?? '').slice(0, 10), decided_at: new Date().toISOString() };
-      await setArtifact(env, sid, 'go-live.json', payload);
+      await setArtifact(env, tid, sid, 'go-live.json', payload);
       return jsonRes(req, 200, { ok: true, ...payload });
     }
 
@@ -1292,36 +1405,36 @@ async function handleApi(req, env, urlPath, method) {
       const v = verifyLicenseToken(body.token, BUNDLE.publicKeyPem);
       if (!v.valid) return jsonRes(req, 400, { ok: false, error: 'lisans geçersiz: ' + v.reason });
       session.license = { mode: 'commercial', token: String(body.token).trim(), claims: v.claims, activated_at: new Date().toISOString() };
-      await saveSession(env, session);
-      await setArtifact(env, sid, 'license-activation.json', { claims: v.claims, activated_at: session.license.activated_at });
-      await addAudit(env, me.user.username, 'license_activate', sid);
+      await saveSession(env, tid, session);
+      await setArtifact(env, tid, sid, 'license-activation.json', { claims: v.claims, activated_at: session.license.activated_at });
+      await addAudit(env, tid, me.user.username, 'license_activate', sid);
       return jsonRes(req, 200, { ok: true, claims: v.claims });
     }
 
     if (kind === 'gate' && method === 'POST') {
       if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
-      const resPhase = await evaluateGate(env, sub, session);
+      const resPhase = await evaluateGate(env, tid, sub, session);
       session.phases = session.phases ?? {};
       session.phases[sub] = { status: resPhase.passed ? 'completed' : 'blocked', gate: resPhase.passed ? 'pass' : 'fail', at: new Date().toISOString() };
       if (resPhase.passed) {
         const order = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6'];
         session.current_phase = order[order.indexOf(sub) + 1] ?? sub;
       }
-      await saveSession(env, session);
-      await addAudit(env, me.user.username, 'gate_check', `${sid}/${sub}:${resPhase.passed ? 'pass' : 'fail'}`);
+      await saveSession(env, tid, session);
+      await addAudit(env, tid, me.user.username, 'gate_check', `${sid}/${sub}:${resPhase.passed ? 'pass' : 'fail'}`);
       return jsonRes(req, resPhase.passed ? 200 : 422, { ok: resPhase.passed, phase: sub, results: resPhase.results });
     }
 
     if (kind === 'incidents' && method === 'GET') {
-      const stored = await getArtifact(env, sid, 'incidents.json', { incidents: [] });
+      const stored = await getArtifact(env, tid, sid, 'incidents.json', { incidents: [] });
       const now = Date.now();
       return jsonRes(req, 200, { ok: true, incidents: (stored?.incidents ?? []).map((i) => ({ ...i, reporting_status: i.reporting ? reportingStatus(i.reporting, now) : null })) });
     }
 
     if (kind === 'approvals' && method === 'GET') {
-      const stored = await getArtifact(env, sid, 'approvals.json', { approvals: [] });
+      const stored = await getArtifact(env, tid, sid, 'approvals.json', { approvals: [] });
       const list = stored?.approvals ?? [];
-      const twoP = (await loadSettings(env)).approvals?.two_person !== false;
+      const twoP = (await loadSettings(env, tid)).approvals?.two_person !== false;
       return jsonRes(req, 200, { ok: true, two_person: twoP, pending: list.filter((a) => a.status === 'pending'), approvals: list });
     }
 
@@ -1329,26 +1442,26 @@ async function handleApi(req, env, urlPath, method) {
       if (!isAdmin) return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
       if (!['initial', 'intermediate', 'final'].includes(sub)) return jsonRes(req, 400, { ok: false, error: 'adım initial|intermediate|final olmalı' });
       const body = await readJsonBody(req);
-      const stored = await getArtifact(env, sid, 'incidents.json', { incidents: [] });
+      const stored = await getArtifact(env, tid, sid, 'incidents.json', { incidents: [] });
       const list = stored?.incidents ?? [];
       const inc = list.find((x) => x.incident_id === String(body.incident_id ?? ''));
       if (!inc) return jsonRes(req, 404, { ok: false, error: 'olay kaydı yok' });
       const reporting = inc.reporting ?? createReporting(inc.detected_at);
       inc.reporting = markSent(reporting, sub, { at: body.sent_at || new Date().toISOString(), reference: body.reference });
       inc.updated_at = new Date().toISOString();
-      await setArtifact(env, sid, 'incidents.json', { incidents: list, updated_at: inc.updated_at });
-      await addAudit(env, me.user.username, 'reporting_mark', `${inc.incident_id}:${sub}`);
+      await setArtifact(env, tid, sid, 'incidents.json', { incidents: list, updated_at: inc.updated_at });
+      await addAudit(env, tid, me.user.username, 'reporting_mark', `${inc.incident_id}:${sub}`);
       return jsonRes(req, 200, { ok: true, incident: inc, status: reportingStatus(inc.reporting) });
     }
 
     if (kind === 'report' && method === 'GET') {
-      const settings = await loadSettings(env);
-      const incidents = (await getArtifact(env, sid, 'incidents.json', { incidents: [] }))?.incidents ?? [];
-      const approvals = (await getArtifact(env, sid, 'approvals.json', { approvals: [] }))?.approvals ?? [];
-      const coverage = await getArtifact(env, sid, 'coverage-matrix.json', null);
-      const artifacts = await listArtifacts(env, sid);
+      const settings = await loadSettings(env, tid);
+      const incidents = (await getArtifact(env, tid, sid, 'incidents.json', { incidents: [] }))?.incidents ?? [];
+      const approvals = (await getArtifact(env, tid, sid, 'approvals.json', { approvals: [] }))?.approvals ?? [];
+      const coverage = await getArtifact(env, tid, sid, 'coverage-matrix.json', null);
+      const artifacts = await listArtifacts(env, tid, sid);
       const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version });
-      await addAudit(env, me.user.username, 'report_pdf', sid);
+      await addAudit(env, tid, me.user.username, 'report_pdf', sid);
       return new Response(pdf, {
         status: 200,
         headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="dora-rapor-${sid}.pdf"`, 'Cache-Control': 'no-store' }),
@@ -1356,8 +1469,8 @@ async function handleApi(req, env, urlPath, method) {
     }
 
     if (kind === 'export' && (method === 'POST' || method === 'GET')) {
-      const rows = (await env.DB.prepare('SELECT name, data FROM artifacts WHERE session_id = ? ORDER BY name ASC').bind(sid).all()).results ?? [];
-      const kp = await evidenceKeyPair(env);
+      const rows = (await env.DB.prepare('SELECT name, data FROM artifacts WHERE session_id = ? AND tenant_id = ? ORDER BY name ASC').bind(sid, tid).all()).results ?? [];
+      const kp = await evidenceKeyPair(env, tid);
       const entries = rows.map((r) => { const d = Buffer.from(r.data, 'utf8'); return { path: 'evidence/' + r.name, bytes: d.length, sha256: sha256Hex(d), data: d }; });
       const pubBuf = Buffer.from(kp.pub, 'utf8');
       entries.push({ path: 'evidence/evidence-public.pem', bytes: pubBuf.length, sha256: sha256Hex(pubBuf), data: pubBuf });
@@ -1380,7 +1493,7 @@ async function handleApi(req, env, urlPath, method) {
       if (method === 'GET') {
         return new Response(zip, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="kanit-paketi-${sid}.zip"`, 'Cache-Control': 'no-store' }) });
       }
-      await addAudit(env, me.user.username, 'evidence_export', `${sid} (${entries.length} dosya)`);
+      await addAudit(env, tid, me.user.username, 'evidence_export', `${sid} (${entries.length} dosya)`);
       return jsonRes(req, 200, { ok: true, files: entries.length, chain_head: chainHead, signed: true, size: zip.length, generated_at: generatedAt, download: `/api/sessions/${sid}/export/download` });
     }
   }
@@ -1397,14 +1510,39 @@ export default {
       if (urlPath === '/healthz') {
         return jsonRes(req, 200, { ok: true, version: BUNDLE.version, runtime: 'cloudflare-workers' });
       }
+      if (urlPath === '/robots.txt') {
+        const body = [
+          'User-agent: *',
+          'Allow: /',
+          'Allow: /kvkk',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          `Sitemap: ${publicBaseUrl(req, env)}/sitemap.xml`,
+          '',
+        ].join('\n');
+        return new Response(body, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
+      }
+      if (urlPath === '/sitemap.xml') {
+        const base = publicBaseUrl(req, env);
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${base}/kvkk</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n</urlset>\n`;
+        return new Response(xml, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
+      }
       if (urlPath === '/') {
-        return redirectRes(req, '/app/');
+        const landingReq = new Request(new URL('/site/index.html', req.url), req);
+        const assetRes = await env.ASSETS.fetch(landingReq);
+        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
+      }
+      if (urlPath === '/kvkk' || urlPath === '/kvkk/') {
+        const kvkkReq = new Request(new URL('/site/kvkk.html', req.url), req);
+        const assetRes = await env.ASSETS.fetch(kvkkReq);
+        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
       }
       if (urlPath.startsWith('/api/')) {
         return await handleApi(req, env, urlPath, req.method ?? 'GET');
       }
-      // Yönetici/Denetçi statik alanları (/dashboard/, /site/)
-      if (urlPath.startsWith('/dashboard') || urlPath.startsWith('/site')) {
+      // Teknik panel (/dashboard/) yalnızca yönetici ve denetçi
+      if (urlPath.startsWith('/dashboard')) {
         const me = await verifySession(env, parseCookies(req)[COOKIE]);
         if (!me || !['admin', 'auditor'].includes(me.user.role)) {
           return redirectRes(req, '/app/#giris');

@@ -22,6 +22,8 @@ const state = {
   user: null,
   role: null,
   needsBootstrap: false,
+  selfSignup: false,
+  turnstileSiteKey: '',
   settings: { institution: {}, integrations: [] },
   sessions: [],
   activeSession: null,
@@ -154,37 +156,80 @@ function renderOtp(challenge) {
 
 function renderLogin(mode = 'login') {
   const bootstrap = mode === 'bootstrap' || state.needsBootstrap;
-  $('#title').textContent = bootstrap ? 'İlk kurulum' : 'Giriş';
-  $('#subtitle').textContent = bootstrap ? 'Yönetici hesabını oluşturun' : 'Kurum hesabınızla giriş yapın';
+  const register = !bootstrap && mode === 'register' && state.selfSignup;
+  $('#title').textContent = bootstrap ? 'İlk kurulum' : register ? 'Ücretsiz hesap oluştur' : 'Giriş';
+  $('#subtitle').textContent = bootstrap
+    ? 'Yönetici hesabını oluşturun'
+    : register
+      ? 'Kurumunuz için izole 30 günlük DORA çalışma alanı açın'
+      : 'Kurum hesabınızla giriş yapın';
   $('#sessionPill').textContent = 'giriş yapılmadı';
   $('#sessionPill').className = 'pill';
   $('#nav').innerHTML = '';
   view.innerHTML = `
-    <div class="card" style="max-width:430px">
-      <h2>${bootstrap ? 'Yönetici hesabı oluştur' : 'Giriş'}</h2>
+    <div class="card" style="max-width:440px">
+      <h2>${bootstrap ? 'Yönetici hesabı oluştur' : register ? 'Yeni kurum hesabı (30 gün ücretsiz)' : 'Giriş'}</h2>
       <p class="sub">${bootstrap
         ? 'Bu kurulumda henüz kullanıcı yok. İlk hesap yönetici olarak oluşturulur.'
-        : 'Kullanıcı adı ve parolanızı girin.'}</p>
+        : register
+          ? 'Her kurum kendi izole çalışma alanına sahip olur; verileriniz başka kullanıcılarla paylaşılmaz.'
+          : 'Kullanıcı adı veya kurumsal e-postanızla giriş yapın.'}</p>
       ${bootstrap ? '<div class="row"><label>Kurulum anahtarı</label><input id="bSetup" autocomplete="off" placeholder="web-data/bootstrap-token dosyasındaki değer"></div>' : ''}
-      ${bootstrap ? '<div class="row"><label>Ad soyad</label><input id="bName" placeholder="Ad Soyad"></div>' : ''}
-      <div class="row"><label>Kullanıcı adı</label><input id="bUser" autocomplete="username" placeholder="admin"></div>
-      <div class="row"><label>Parola</label><input id="bPass" type="password" autocomplete="${bootstrap ? 'new-password' : 'current-password'}" placeholder="en az 8 karakter"></div>
+      ${register ? '<div class="row"><label>Kurum adı</label><input id="bCompany" autocomplete="organization" placeholder="Örnek Finans A.Ş."></div>' : ''}
+      ${bootstrap || register ? '<div class="row"><label>Ad soyad</label><input id="bName" autocomplete="name" placeholder="Ad Soyad"></div>' : ''}
+      <div class="row"><label>${register ? 'Kurumsal e-posta' : 'Kullanıcı adı / E-posta'}</label><input id="bUser" type="${register ? 'email' : 'text'}" autocomplete="username" placeholder="${register ? 'ad.soyad@kurum.com' : 'admin'}"></div>
+      <div class="row"><label>Parola</label><input id="bPass" type="password" autocomplete="${bootstrap || register ? 'new-password' : 'current-password'}" placeholder="en az 8 karakter"></div>
+      ${register && state.turnstileSiteKey ? '<div id="tsWidget" style="margin:12px 0"></div>' : ''}
+      ${register ? '<p class="sub" style="font-size:12px">Hesap oluşturarak <a href="/kvkk" target="_blank" rel="noopener">KVKK Aydınlatma Metni</a>ni okuduğunuzu onaylarsınız.</p>' : ''}
       <div class="actions">
-        <button class="primary" id="bGo">${bootstrap ? 'Hesabı oluştur' : 'Giriş yap'}</button>
+        <button class="primary" id="bGo">${bootstrap ? 'Hesabı oluştur' : register ? 'Hesap oluştur ve başla' : 'Giriş yap'}</button>
         <span class="sub" id="bErr"></span>
       </div>
-      ${bootstrap ? '' : '<div class="actions"><a class="ghost" id="ssoGo" style="display:none;padding:8px 14px" href="#">Kurumsal hesapla giriş (SSO)</a></div>'}
+      ${bootstrap ? '' : register
+        ? '<div class="actions" style="margin-top:12px"><a class="ghost" href="#giris" style="padding:7px 12px">Zaten hesabım var — Giriş yap</a><a class="ghost" href="/" style="padding:7px 12px">← Ana sayfa</a></div>'
+        : `${state.selfSignup ? '<div class="actions" style="margin-top:12px"><a class="ghost" href="#kayit" style="padding:7px 12px">Ücretsiz hesap oluştur →</a><a class="ghost" href="/" style="padding:7px 12px">← Ana sayfa</a></div>' : ''}<div class="actions"><a class="ghost" id="ssoGo" style="display:none;padding:8px 14px" href="#">Kurumsal hesapla giriş (SSO)</a></div>`}
       <div class="sub" id="ssoErr" style="margin-top:8px"></div>
     </div>`;
+
+  let tsToken = '';
+  let tsWidgetId = null;
+  if (register && state.turnstileSiteKey) {
+    const mountTs = () => {
+      const box = $('#tsWidget');
+      if (!box) return;
+      if (window.turnstile) {
+        tsWidgetId = window.turnstile.render(box, {
+          sitekey: state.turnstileSiteKey,
+          action: 'signup',
+          theme: 'dark',
+          callback: (tok) => { tsToken = tok; },
+          'expired-callback': () => { tsToken = ''; },
+          'error-callback': () => { tsToken = ''; },
+        });
+      } else {
+        setTimeout(mountTs, 200);
+      }
+    };
+    mountTs();
+  }
+
   const go = async () => {
     const btn = $('#bGo');
+    if (register && state.turnstileSiteKey && !tsToken) {
+      $('#bErr').textContent = 'Lütfen bot doğrulamasını tamamlayın';
+      return;
+    }
     btn.disabled = true;
     btn.textContent = 'bekleyin…';
+    $('#bErr').textContent = '';
     try {
       const payload = bootstrap
         ? { username: $('#bUser').value, password: $('#bPass').value, name: $('#bName')?.value, setup_token: $('#bSetup')?.value.trim() }
-        : { username: $('#bUser').value, password: $('#bPass').value };
-      const res = await api(bootstrap ? '/api/auth/bootstrap' : '/api/auth/login', {
+        : register
+          ? { company: $('#bCompany')?.value, name: $('#bName')?.value, username: $('#bUser').value, password: $('#bPass').value, 'cf-turnstile-response': tsToken }
+          : { username: $('#bUser').value, password: $('#bPass').value };
+      const endpoint = bootstrap ? '/api/auth/bootstrap' : register ? '/api/auth/register' : '/api/auth/login';
+      const res = await api(endpoint, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -195,12 +240,16 @@ function renderLogin(mode = 'login') {
       state.needsBootstrap = false;
       navKey = null;
       await loadState();
-      if (!location.hash || location.hash === '#giris') location.hash = isAdmin() ? '#genel' : '#durum';
+      if (!location.hash || location.hash === '#giris' || location.hash === '#kayit') location.hash = isAdmin() ? '#genel' : '#durum';
       render();
     } catch (e) {
       $('#bErr').textContent = e.message;
+      if (register && tsWidgetId !== null && window.turnstile) {
+        tsToken = '';
+        window.turnstile.reset(tsWidgetId);
+      }
       btn.disabled = false;
-      btn.textContent = bootstrap ? 'Hesabı oluştur' : 'Giriş yap';
+      btn.textContent = bootstrap ? 'Hesabı oluştur' : register ? 'Hesap oluştur ve başla' : 'Giriş yap';
     }
   };
   const ssoErr = location.hash.match(/[#&]giris=([^&]*)/);
@@ -233,6 +282,8 @@ async function loadState() {
   const st = await fetch('/api/auth/status').then((r) => r.json());
   state.version = st.version;
   state.needsBootstrap = Boolean(st.needsBootstrap);
+  state.selfSignup = Boolean(st.selfSignup);
+  state.turnstileSiteKey = st.turnstileSiteKey || '';
   $('#ver').textContent = 'v' + st.version;
   if (state.needsBootstrap) return;
 
@@ -2698,7 +2749,8 @@ function render() {
   }
   if (!state.user) {
     renderShell();
-    renderLogin(state.needsBootstrap ? 'bootstrap' : 'login');
+    const m = state.needsBootstrap ? 'bootstrap' : (location.hash === '#kayit' && state.selfSignup ? 'register' : 'login');
+    renderLogin(m);
     return;
   }
   const tab = currentTab();

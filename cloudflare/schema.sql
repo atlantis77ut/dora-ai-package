@@ -1,4 +1,10 @@
--- DORA AI Package — Cloudflare D1 Schema
+-- DORA AI Package — Cloudflare D1 Multi-Tenant Schema
+CREATE TABLE IF NOT EXISTS tenants (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kv_store (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -7,6 +13,7 @@ CREATE TABLE IF NOT EXISTS kv_store (
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name TEXT NOT NULL,
   role TEXT NOT NULL,
@@ -44,6 +51,7 @@ CREATE TABLE IF NOT EXISTS resets (
 
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
   at TEXT NOT NULL,
   user TEXT NOT NULL,
   action TEXT NOT NULL,
@@ -52,6 +60,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE TABLE IF NOT EXISTS sessions (
   session_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
   data TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -59,6 +68,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS artifacts (
   session_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL,
   data TEXT NOT NULL,
   size INTEGER NOT NULL,
@@ -75,5 +85,8 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_id ON audit_log(id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit_log(tenant_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts(session_id);
+CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_tenant ON sessions(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_iss, oidc_sub);
