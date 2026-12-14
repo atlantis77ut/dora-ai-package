@@ -573,7 +573,7 @@ function viewGenel() {
       <div class="actions">
         ${session ? '<button class="ghost-btn" id="newSession">Yeni oturum</button>' : '<button class="primary" id="newSession">Oturum oluştur</button>'}
         <button class="primary" data-action="seedDemo">Örnek kurum verisi yükle (10 sn demo)</button>
-        ${session ? `<a class="ghost" href="/api/sessions/${encodeURIComponent(session.session_id)}/report.pdf" target="_blank" rel="noopener" style="padding:8px 14px">PDF Yönetim Raporu ↗</a>` : ''}
+        ${session ? `<a class="ghost" href="/api/sessions/${encodeURIComponent(session.session_id)}/report.pdf?lang=${encodeURIComponent(state.lang)}" target="_blank" rel="noopener" style="padding:8px 14px">PDF Yönetim Raporu ↗</a>` : ''}
       </div>
     </div>
     <div class="card">
@@ -2106,7 +2106,7 @@ function bindKurulumSteps(sid) {
   });
 
   const repLink = $('#repPdf');
-  if (repLink) repLink.href = `/api/sessions/${sid}/report.pdf`;
+  if (repLink) repLink.href = `/api/sessions/${sid}/report.pdf?lang=${encodeURIComponent(state.lang)}`;
 
   $('#expBuild')?.addEventListener('click', async () => {
     try {

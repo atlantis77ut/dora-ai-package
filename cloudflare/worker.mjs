@@ -623,8 +623,10 @@ async function handleApi(req, env, urlPath, method) {
 
   if (normPath === '/api/health') return jsonRes(req, 200, { ok: true, version: BUNDLE.version, runtime: 'cloudflare-workers' });
 
-  // Herkese açık örnek Yönetim Kurulu PDF raporu önizlemesi (satış / demo)
-  if (normPath === '/api/public/sample-report.pdf' && method === 'GET') {
+  // Herkese açık örnek Yönetim Kurulu PDF raporu önizlemesi (satış / demo, TR & EN)
+  if ((normPath === '/api/public/sample-report.pdf' || normPath === '/api/public/sample-report') && method === 'GET') {
+    const lang = new URL(req.url).searchParams.get('lang') === 'en' ? 'en' : 'tr';
+    const isEn = lang === 'en';
     const now = new Date();
     const detected = new Date(now.getTime() - 2.5 * 3600 * 1000).toISOString();
     const rep = markSent(createReporting(detected), 'initial', {
@@ -632,12 +634,13 @@ async function handleApi(req, env, urlPath, method) {
       reference: 'BDDK-2026-0418',
     });
     const sampleSession = {
-      session_id: 'ob-ornek-2026',
+      session_id: isEn ? 'ob-sample-2026' : 'ob-ornek-2026',
       mode: 'app',
       tier: 'tier2',
       regulator: 'BDDK',
       current_phase: 'C6',
       created_at: new Date(now.getTime() - 14 * 86400 * 1000).toISOString(),
+      license: { mode: 'trial' },
       phases: {
         C1: { status: 'completed', gate: 'pass' },
         C2: { status: 'completed', gate: 'pass' },
@@ -649,40 +652,43 @@ async function handleApi(req, env, urlPath, method) {
     };
     const samplePdf = buildManagementReport({
       session: sampleSession,
-      institution: { name: 'Ornek Katilim & Odeme A.S. (Demo)', tier: 'tier2', regulator: 'BDDK', jurisdiction: 'TR' },
+      institution: { name: isEn ? 'Sample Participation & Payment Corp. (Demo)' : 'Ornek Katilim & Odeme A.S. (Demo)', tier: 'tier2', regulator: 'BDDK', jurisdiction: 'TR' },
       incidents: [
         {
           incident_id: 'INC-2026-001',
-          title: 'FAST Odeme Ag Gecidi Yuksek Gecikme',
+          title: isEn ? 'FAST Payment Gateway High Latency' : 'FAST Odeme Ag Gecidi Yuksek Gecikme',
           severity: 'high',
           status: 'open',
+          classification: 'major',
           detected_at: detected,
           reporting: rep,
         },
       ],
       approvals: [
-        { id: 'APR-001', action: 'C4 senaryo testi onayi', status: 'approved', requested_by: 'ciso@ornek.com', decided_by: 'uyum@ornek.com' },
-        { id: 'APR-002', action: 'C6 canliya gecis onayi', status: 'pending', requested_by: 'ciso@ornek.com' },
+        { id: 'APR-001', action: isEn ? 'C4 scenario test sign-off' : 'C4 senaryo testi onayi', status: 'approved', requested_by: 'ciso@example.com', decided_by: 'compliance@example.com' },
+        { id: 'APR-002', action: isEn ? 'C6 go-live four-eyes approval' : 'C6 canliya gecis onayi', status: 'pending', requested_by: 'ciso@example.com' },
       ],
       coverage: { total: 28, covered: 24, partial: 4, missing: 0, ratio: 0.86 },
       artifacts: [
-        { name: 'institution-profile.json', size: 248 },
-        { name: 'business-service-catalogue.json', size: 1120 },
-        { name: 'impact-tolerances.json', size: 840 },
-        { name: 'resource-mapping.json', size: 1640 },
-        { name: 'scenarios.json', size: 1920 },
-        { name: 'self-assessment.json', size: 1480 },
-        { name: 'coverage-matrix.json', size: 960 },
-        { name: 'incidents.json', size: 1290 },
+        { name: 'institution-profile.json', size: 2480 },
+        { name: 'business-service-catalogue.json', size: 4120 },
+        { name: 'impact-tolerances.json', size: 2840 },
+        { name: 'resource-mapping.json', size: 3640 },
+        { name: 'scenarios.json', size: 4920 },
+        { name: 'self-assessment.json', size: 3480 },
+        { name: 'coverage-matrix.json', size: 2960 },
+        { name: 'incidents.json', size: 3290 },
       ],
       generatedAt: now,
       version: BUNDLE.version,
+      lang,
     });
+    const fname = isEn ? 'KontratBank-DORA-Sample-Board-Report.pdf' : 'KontratBank-DORA-Ornek-Yonetim-Raporu.pdf';
     return new Response(samplePdf, {
       status: 200,
       headers: withSecurityHeaders(req, {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': 'inline; filename="KontratBank-DORA-Ornek-Yonetim-Raporu.pdf"',
+        'Content-Disposition': `inline; filename="${fname}"`,
         'Cache-Control': 'public, max-age=3600',
       }),
     });
@@ -710,10 +716,11 @@ async function handleApi(req, env, urlPath, method) {
     const artifacts = await listArtifacts(env, atid, asid);
     const roi = await kvGet(env.DB, kvKey(atid, 'roi_vendors'), []);
     if (normPath === '/api/public/auditor-room/report') {
-      const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version });
+      const lang = new URL(req.url).searchParams.get('lang') === 'en' ? 'en' : 'tr';
+      const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version, lang });
       return new Response(pdf, {
         status: 200,
-        headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="dora-denetim-${asid}.pdf"`, 'Cache-Control': 'no-store' }),
+        headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="dora-audit-${asid}-${lang}.pdf"`, 'Cache-Control': 'no-store' }),
       });
     }
     const kp = await evidenceKeyPair(env, atid);
@@ -1915,16 +1922,17 @@ async function handleApi(req, env, urlPath, method) {
     }
 
     if (kind === 'report' && method === 'GET') {
+      const lang = new URL(req.url).searchParams.get('lang') === 'en' ? 'en' : 'tr';
       const settings = await loadSettings(env, tid);
       const incidents = (await getArtifact(env, tid, sid, 'incidents.json', { incidents: [] }))?.incidents ?? [];
       const approvals = (await getArtifact(env, tid, sid, 'approvals.json', { approvals: [] }))?.approvals ?? [];
       const coverage = await getArtifact(env, tid, sid, 'coverage-matrix.json', null);
       const artifacts = await listArtifacts(env, tid, sid);
-      const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version });
-      await addAudit(env, tid, me.user.username, 'report_pdf', sid);
+      const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version, lang });
+      await addAudit(env, tid, me.user.username, 'report_pdf', `${sid}:${lang}`);
       return new Response(pdf, {
         status: 200,
-        headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="dora-rapor-${sid}.pdf"`, 'Cache-Control': 'no-store' }),
+        headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="dora-report-${sid}-${lang}.pdf"`, 'Cache-Control': 'no-store' }),
       });
     }
 

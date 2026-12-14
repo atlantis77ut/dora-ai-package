@@ -96,6 +96,21 @@
     'mob.trial': 'Free',
     'kvkk.h1': 'KVKK Disclosure & Privacy Policy',
     'kvkk.updated': 'Last updated: December 2026 · Domain:',
+    'kvkk.h2_1': '1. Data Controller',
+    'kvkk.p1': 'Under Law No. 6698 on the Protection of Personal Data (KVKK) and applicable privacy regulations, your personal data is processed within the scope of the DORA AI compliance platform operated on kontratbank.com for the purposes and legal bases stated below. Contact: iletisim@ustauretim.com.',
+    'kvkk.h2_2': '2. Personal Data Processed',
+    'kvkk.l2_1': 'Identity & Contact: Full name, corporate email address, institution name.',
+    'kvkk.l2_2': 'Account & Security: Password hash (PBKDF2-SHA256, never stored in plaintext), two-factor authentication (TOTP) status, session and audit trail logs, IP address.',
+    'kvkk.l2_3': 'Institutional Compliance Data: DORA compliance, asset, contract, and incident records entered into your institution’s isolated tenant workspace.',
+    'kvkk.h2_3': '3. Processing Purposes & Legal Basis',
+    'kvkk.p3': 'Data is processed to create platform accounts, provide isolated institutional workspaces, and fulfill information security and audit trail obligations under KVKK Art. 5/2-(c), 5/2-(ç), and 5/2-(f).',
+    'kvkk.h2_4': '4. Security, Cookies & Data Isolation',
+    'kvkk.l4_1': 'Tenant Isolation: Each institution’s data is isolated by a unique tenant identifier and never shared with other tenants.',
+    'kvkk.l4_2': 'Encryption: All traffic is encrypted via TLS 1.2/1.3 (HSTS); integration secrets are encrypted with AES-256-GCM.',
+    'kvkk.l4_3': 'Cookies: Only strictly necessary HttpOnly; Secure cookies are used for session and security; no third-party advertising trackers are placed.',
+    'kvkk.l4_4': 'Bot Protection: Cloudflare Turnstile is used on the registration form to prevent abuse.',
+    'kvkk.h2_5': '5. Your Rights (KVKK Art. 11)',
+    'kvkk.p5': 'To request access, correction, or deletion of your personal data, please contact iletisim@ustauretim.com.',
   };
 
   // İlk yüklemede Türkçe varsayılan metinleri sakla
@@ -121,7 +136,11 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     syncThemeBtn();
+    document.querySelectorAll('a[href^="/api/public/sample-report.pdf"]').forEach((a) => {
+      a.setAttribute('href', code === 'en' ? '/api/public/sample-report.pdf?lang=en' : '/api/public/sample-report.pdf');
+    });
     if (typeof renderQuiz === 'function') renderQuiz();
+    window.dispatchEvent(new CustomEvent('kb-lang-change', { detail: { lang: code } }));
   }
 
   // ── 2 Dakikalık DORA & BDDK Hazırlık Testi ────────────────────────

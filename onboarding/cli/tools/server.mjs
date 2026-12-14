@@ -1772,6 +1772,7 @@ async function api(req, res, urlPathRaw, method) {
     }
 
     if ((kind === 'report' || kind === 'report.pdf') && method === 'GET') {
+      const lang = new URL(req.url, 'http://local').searchParams.get('lang') === 'en' ? 'en' : 'tr';
       const session = readJson(path.join(dir, 'session.json'), {});
       const institution = loadSettings().institution ?? {};
       const incidents = readJson(path.join(dir, 'incidents.json'), { incidents: [] }).incidents ?? [];
@@ -1787,12 +1788,13 @@ async function api(req, res, urlPathRaw, method) {
         artifacts,
         generatedAt: new Date(),
         version,
+        lang,
       });
-      auth.audit(me.user.username, 'report_pdf', id);
+      auth.audit(me.user.username, 'report_pdf', `${id}:${lang}`);
       res.writeHead(200, {
         'Content-Type': 'application/pdf',
         'Content-Length': pdf.length,
-        'Content-Disposition': `attachment; filename="dora-rapor-${id}.pdf"`,
+        'Content-Disposition': `attachment; filename="dora-report-${id}-${lang}.pdf"`,
         'Cache-Control': 'no-store',
       });
       return res.end(pdf);
