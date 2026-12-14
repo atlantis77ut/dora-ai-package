@@ -64,101 +64,53 @@
 
 <main class="container" id="ozet">
 
-  <section class="news-hero-section" aria-label="DORA Uyum Özeti">
-    <div class="news-hero-head">
-      <div class="news-hero-title">
-        <span class="live-dot" aria-hidden="true"></span>
-        <span data-i18n="strip.title">DORA &amp; BDDK Uyum Platformu</span>
-      </div>
-      <a class="news-hero-link" href="/app/#kayit" data-i18n="strip.cta">30 gün ücretsiz başla →</a>
-    </div>
-
-    <div class="news-top">
-      <a class="news-card" href="#nasil">
-        <div class="nc-title" data-i18n="card1.title">28 DORA maddesi, 24 süreç ve 36 kontrol tek çalıştırılabilir çerçevede</div>
-        <div class="nc-meta">
-          <span data-i18n="card1.meta">ORL Yaşam Döngüsü · C1–C6</span>
-          <span class="nc-badge" data-i18n="card1.badge">Kapı Doğrulaması</span>
-        </div>
-      </a>
-      <a class="news-card" href="#nedir">
-        <div class="nc-title" data-i18n="card2.title">4 saatlik ilk olay bildirimi, BDDK sınıflandırma ve zaman çizelgesi akışı</div>
-        <div class="nc-meta">
-          <span data-i18n="card2.meta">Olay &amp; Risk Yönetimi</span>
-          <span class="nc-badge" data-i18n="card2.badge">Gerçek Zamanlı</span>
-        </div>
-      </a>
-      <a class="news-card" href="#kanit">
-        <div class="nc-title" data-i18n="card3.title">Hash zincirli ve Ed25519 imzalı denetim kanıt paketi tek dosyada</div>
-        <div class="nc-meta">
-          <span data-i18n="card3.meta">Denetime Hazır Çıktı</span>
-          <span class="nc-badge" data-i18n="card3.badge">Ed25519</span>
-        </div>
-      </a>
-    </div>
-  </section>
-
-  <section class="calm-ticker-bar num" aria-label="Platform Metrikleri">
-    <span class="ticker-item"><span data-i18n="t.dora">DORA</span> <strong data-i18n="t.doraVal">28/28 madde</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.proc">Süreç</span> <strong>24</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.ctrl">Kontrol</span> <strong>36</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.roles">Ajan Rolü</span> <strong>11</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.schema">JSON Şema</span> <strong>15</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.phases">ORL Fazı</span> <strong>6</strong></span>
-    <span class="calm-ticker-sep" aria-hidden="true"></span>
-    <span class="ticker-item"><span data-i18n="t.trial">Deneme</span> <strong class="up" data-i18n="t.trialVal">30 gün ücretsiz</strong></span>
-  </section>
-
-  <div class="home-seo-bar">
-    <h1 data-i18n="hero.h1">DORA uyumunu belgede bırakmayan, çalıştırılabilir platform</h1>
-    <span class="home-seo-sub" data-i18n="hero.sub">Finansal kuruluşlar için açık kaynak · AGPL-3.0</span>
-  </div>
-
-  <section class="board">
-    <p class="hero-lead" data-i18n="hero.lead">
+  <section class="hero">
+    <div class="eyebrow" data-i18n="hero.eyebrow">Açık kaynak · DORA · finansal kuruluşlar</div>
+    <h1><span data-i18n="hero.h1a">DORA uyumunu belgede bırakmayan,</span><br><span class="grad" data-i18n="hero.h1b">çalıştırılabilir</span> <span data-i18n="hero.h1c">çerçeve.</span></h1>
+    <p class="lead" data-i18n="hero.lead">
       28 yükümlülük maddesi 24 süreç ve 36 kontrole bağlı. Her kontrolün kanıt şartnamesi,
       her fazın geçiş kapısı var. Kriter tutmazsa araç durur — “yaptık sayalım” teknik olarak engellenir.
     </p>
-    <div class="cta-row">
+    <div class="cta">
       <a class="btn primary" href="/app/#kayit" data-i18n="hero.cta1">Ücretsiz hesap oluştur (30 gün)</a>
       <a class="btn" href="/app/#giris" data-i18n="hero.cta2">Giriş yap</a>
       <a class="btn" href="https://github.com/atlantis77ut/dora-ai-package" rel="noopener">GitHub</a>
     </div>
+
+    <div class="stats num">
+      <div class="stat"><div class="n">28/28</div><div class="l" data-i18n="s.dora">DORA maddesi</div></div>
+      <div class="stat"><div class="n">24</div><div class="l" data-i18n="s.proc">Süreç</div></div>
+      <div class="stat"><div class="n">36</div><div class="l" data-i18n="s.ctrl">Kontrol</div></div>
+      <div class="stat"><div class="n">11</div><div class="l" data-i18n="s.roles">Ajan rolü</div></div>
+      <div class="stat"><div class="n">15</div><div class="l" data-i18n="s.schema">JSON şema</div></div>
+      <div class="stat"><div class="n">6</div><div class="l" data-i18n="s.phases">ORL fazı</div></div>
+    </div>
   </section>
 
-  <section class="section" id="nedir">
-    <div class="section-head">
-      <h2 data-i18n="nedir.h2">Üç yerde tıkanıyor</h2>
-    </div>
-    <p class="sub" data-i18n="nedir.sub">DORA uyumu çoğu kurumda aynı üç noktada kopuyor. KontratBank DORA AI bu üçünü aynı yerden çözüyor.</p>
+  <section class="block" id="nedir">
+    <h2 data-i18n="nedir.h2">Üç yerde tıkanıyor</h2>
+    <p class="sub" data-i18n="nedir.sub">DORA uyumu çoğu kurumda aynı üç noktada kopuyor. Paket bu üçünü aynı yerden çözüyor.</p>
     <div class="grid3">
       <div class="card">
-        <span class="k">01</span>
+        <div class="k">01</div>
         <h3 data-i18n="nedir.c1h">Süreçler belgede kalıyor</h3>
         <p data-i18n="nedir.c1p">Risk çerçevesi Word’de, olay akışı Excel’de, kanıt e-postada. Denetçi “göster” dediğinde parçalar birleşmiyor.</p>
       </div>
       <div class="card">
-        <span class="k">02</span>
+        <div class="k">02</div>
         <h3 data-i18n="nedir.c2h">Süreler tutmuyor</h3>
         <p data-i18n="nedir.c2p">4 saatlik ilk bildirim kimin sorumluluğunda, hangi olayda saat kaçta başlıyor — yazılı değil.</p>
       </div>
       <div class="card">
-        <span class="k">03</span>
+        <div class="k">03</div>
         <h3 data-i18n="nedir.c3h">Ajan yetkisi tanımsız</h3>
         <p data-i18n="nedir.c3p">Hangi ajanın hangi kararı verebileceği, nerede insan onayı gerektiği belirsiz.</p>
       </div>
     </div>
   </section>
 
-  <section class="section" id="nasil">
-    <div class="section-head">
-      <h2 data-i18n="nasil.h2">Altı faz, her fazın kapısı var</h2>
-    </div>
+  <section class="block" id="nasil">
+    <h2 data-i18n="nasil.h2">Altı faz, her fazın kapısı var</h2>
     <p class="sub" data-i18n="nasil.sub">
       Kurulum ORL yaşam döngüsüyle ilerler. Her fazın sonunda çalıştırılabilir kriterler değerlendirilir;
       geçilmezse araç çıkış kodu 2 verir ve sonraki faz başlamaz.
@@ -173,10 +125,8 @@
     </div>
   </section>
 
-  <section class="section" id="kanit">
-    <div class="section-head">
-      <h2 data-i18n="kanit.h2">Kanıt zinciri, tek dosyada</h2>
-    </div>
+  <section class="block" id="kanit">
+    <h2 data-i18n="kanit.h2">Kanıt zinciri, tek dosyada</h2>
     <p class="sub" data-i18n="kanit.sub">
       Oturumun tüm artefaktları hash zinciri ve Ed25519 imzasıyla paketlenir. Denetçi tek dosyayla
       doğrular; tek bayt değişirse paket reddedilir.
@@ -196,10 +146,8 @@ Kanıt paketi hazır: evidence-out/ob-2026-xxxxx-evidence.zip
     <p class="note" data-i18n="kanit.note">Kurulum npm install gerektirmez. Kapalı ağda, tarayıcısız dashboard ile çalışır.</p>
   </section>
 
-  <section class="section" id="fiyat">
-    <div class="section-head">
-      <h2 data-i18n="fiyat.h2">Lisanslama</h2>
-    </div>
+  <section class="block" id="fiyat">
+    <h2 data-i18n="fiyat.h2">Lisanslama</h2>
     <p class="sub" data-i18n="fiyat.sub">
       Çekirdek AGPL-3.0: inceleme, değerlendirme ve iç kullanım serbest.
       Kapalı ürüne gömme, ticari SaaS ve 7/24 destek ticari lisansın konusu.
@@ -207,13 +155,13 @@ Kanıt paketi hazır: evidence-out/ob-2026-xxxxx-evidence.zip
     <p class="note"><span data-i18n="fiyat.note">Ticari lisans ve pilot koşulları için</span> <a href="mailto:iletisim@ustauretim.com">iletisim@ustauretim.com</a>.</p>
   </section>
 
-  <section class="section">
+  <section class="block">
     <div class="cta-band">
       <div>
-        <h2 style="margin:0 0 4px" data-i18n="band.h2">İlk adım: 30 günlük izole kurum alanınızı açın.</h2>
+        <h2 style="margin:0 0 6px" data-i18n="band.h2">İlk adım: 30 günlük izole kurum alanınızı açın.</h2>
         <p class="sub" style="margin:0" data-i18n="band.sub">Kurulum gerektirmez. Kendi kurumunuz için izole DORA çalışma alanınızı saniyeler içinde başlatın.</p>
       </div>
-      <div class="cta-row">
+      <div class="cta" style="margin:0">
         <a class="btn primary" href="/app/#kayit" data-i18n="band.cta1">Ücretsiz hesap oluştur</a>
         <a class="btn" href="/app/#giris" data-i18n="band.cta2">Giriş yap</a>
       </div>
