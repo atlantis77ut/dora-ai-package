@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="tr">
+<html lang="tr" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>KontratBank DORA AI — Finansal Kuruluşlar İçin DORA & BDDK Uyum Platformu</title>
 <meta name="description" content="Bankalar, ödeme ve e-para kuruluşları için çalıştırılabilir DORA ve BDDK uyum çerçevesi: 28 madde, 24 süreç, 36 kontrol, 4 saat olay bildirimi, Ed25519 kanıt zinciri. 30 gün ücretsiz deneyin.">
 <meta name="robots" content="index,follow">
@@ -21,148 +21,140 @@
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"KontratBank DORA AI","applicationCategory":"BusinessApplication","operatingSystem":"Web","url":"https://kontratbank.com/","inLanguage":["tr","en"],"description":"Finansal kuruluşlar için DORA (Digital Operational Resilience Act) ve BDDK uyum, olay bildirimi, üçüncü taraf risk ve kanıt yönetimi platformu.","offers":{"@type":"Offer","price":"0","priceCurrency":"TRY","description":"30 gün ücretsiz kurum içi deneme çalışma alanı"},"publisher":{"@type":"Organization","name":"KontratBank / ustauretim","url":"https://kontratbank.com/"}}
 </script>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1020'/%3E%3Cpath d='M18 44V20h12c9 0 15 5 15 12s-6 12-15 12H18zm8-7h4c5 0 8-2 8-5s-3-5-8-5h-4z' fill='%2360a5fa'/%3E%3C/svg%3E">
-<style>
-  :root{
-    --bg:#0b1020; --panel:#121a2e; --line:#24304d; --fg:#e8edf7; --muted:#93a1c0;
-    --accent:#60a5fa; --accent2:#a78bfa; --ok:#34d399; --warn:#fbbf24;
-    --max:1080px;
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{
-    margin:0;color:var(--fg);background:var(--bg);
-    font:16px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif;
-    background-image:radial-gradient(1100px 520px at 18% -10%,#1b2b4d 0%,transparent 60%),
-                     radial-gradient(900px 420px at 90% 0%,#2a1f4d 0%,transparent 55%);
-    background-repeat:no-repeat;
-  }
-  a{color:var(--accent);text-decoration:none}
-  a:hover{text-decoration:underline}
-  .wrap{max-width:var(--max);margin:0 auto;padding:0 22px}
-  header{position:sticky;top:0;z-index:10;backdrop-filter:blur(10px);background:rgba(11,16,32,.72);border-bottom:1px solid var(--line)}
-  .nav{display:flex;align-items:center;gap:22px;height:62px}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
-  .brand .dot{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--accent),var(--accent2))}
-  .nav .links{display:flex;gap:18px;margin-left:auto;font-size:14px;color:var(--muted)}
-  .nav .links a{color:var(--muted)}
-  .nav .links a:hover{color:var(--fg)}
-  .btn{display:inline-block;padding:11px 18px;border-radius:10px;font-weight:600;font-size:14.5px;border:1px solid transparent}
-  .btn.primary{background:linear-gradient(135deg,#3b82f6,#6366f1);color:#fff}
-  .btn.ghost{border-color:var(--line);color:var(--fg)}
-  .btn:hover{text-decoration:none;filter:brightness(1.08)}
-  .hero{padding:76px 0 34px}
-  .eyebrow{color:var(--accent);font-size:13px;letter-spacing:.12em;text-transform:uppercase;font-weight:700}
-  h1{font-size:clamp(30px,4.4vw,52px);line-height:1.12;margin:14px 0 16px;letter-spacing:-.5px}
-  h1 .grad{background:linear-gradient(120deg,#7dd3fc,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .lead{color:var(--muted);font-size:18px;max-width:760px}
-  .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
-  .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:38px 0 10px}
-  .stat{background:var(--panel);padding:16px 14px}
-  .stat .n{font-size:24px;font-weight:800;letter-spacing:-.4px}
-  .stat .l{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em}
-  section{padding:56px 0}
-  h2{font-size:clamp(22px,2.6vw,30px);margin:0 0 8px;letter-spacing:-.3px}
-  .sub{color:var(--muted);margin:0 0 26px;max-width:720px}
-  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
-  .card h3{margin:0 0 6px;font-size:16px}
-  .card p{margin:0;color:var(--muted);font-size:14px}
-  .card .k{color:var(--accent);font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
-  .phases{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:8px}
-  .phase{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
-  .phase .id{color:var(--accent);font-weight:800;font-size:13px}
-  .phase .nm{font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.35}
-  .term{background:#070b16;border:1px solid var(--line);border-radius:14px;padding:18px 20px;font-family:Consolas,ui-monospace,monospace;font-size:13px;line-height:1.7;overflow:auto}
-  .term .c{color:#5b6b86}
-  .term .g{color:var(--ok)}
-  .term .y{color:var(--warn)}
-  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-  th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);font-size:14px}
-  th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-  td.price{font-weight:700;white-space:nowrap}
-  tr:last-child td{border-bottom:none}
-  .note{color:var(--muted);font-size:12.5px;margin-top:10px}
-  .cta-band{background:linear-gradient(135deg,rgba(59,130,246,.16),rgba(167,139,250,.14));border:1px solid var(--line);border-radius:18px;padding:34px;display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-  footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:13px}
-  footer .row{display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between}
-  @media (max-width:900px){
-    .stats{grid-template-columns:repeat(3,1fr)}
-    .grid3{grid-template-columns:1fr}
-    .phases{grid-template-columns:repeat(3,1fr)}
-    .nav .links{display:none}
-  }
-  @media (max-width:560px){
-    .stats{grid-template-columns:repeat(2,1fr)}
-    .phases{grid-template-columns:repeat(2,1fr)}
-  }
-</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234c74ff'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Segoe UI,Arial,sans-serif' font-size='36' font-weight='800' fill='%23ffffff'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/site/site.css">
 </head>
 <body>
 
-<header>
-  <div class="wrap nav">
-    <div class="brand"><span class="dot"></span> DORA AI Ajan Paketi</div>
-    <nav class="links">
+<header class="site">
+  <div class="inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">K</span>
+      <span>KontratBank</span>
+    </a>
+
+    <nav class="desktop-nav" aria-label="Ana menü">
+      <a href="#ozet" class="active">Genel Bakış</a>
       <a href="#nedir">Nedir</a>
-      <a href="#nasil">Nasıl çalışır</a>
+      <a href="#nasil">6 Faz</a>
       <a href="#kanit">Kanıt</a>
       <a href="#fiyat">Lisans</a>
-      <a href="/app/#giris">Giriş yap</a>
-      <a href="/app/#kayit" style="color:var(--accent);font-weight:700">Ücretsiz dene</a>
+      <a href="/kvkk">KVKK</a>
     </nav>
+
+    <div class="header-actions">
+      <a class="hdr-btn hide-xs" href="/app/#giris">Giriş</a>
+      <a class="hdr-btn primary" href="/app/#kayit">Ücretsiz Dene</a>
+      <button type="button" class="icon-btn" id="themeToggle" aria-label="Açık temaya geç">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
+    </div>
   </div>
 </header>
 
-<main class="wrap">
+<main class="container" id="ozet">
 
-  <section class="hero">
-    <div class="eyebrow">Açık kaynak · DORA · finansal kuruluşlar</div>
-    <h1>DORA uyumunu belgede bırakmayan,<br><span class="grad">çalıştırılabilir</span> çerçeve.</h1>
-    <p class="lead">
-      28 yükümlülük maddesi 24 süreç ve 36 kontrole bağlı. Her kontrolün kanıt şartnamesi,
-      her fazın geçiş kapısı var. Kriter tutmazsa araç durur — “yaptık sayalım” teknik olarak engellenir.
-    </p>
-    <div class="cta">
-      <a class="btn primary" href="/app/#kayit">Ücretsiz hesap oluştur (30 gün)</a>
-      <a class="btn ghost" href="/app/#giris">Giriş yap</a>
-      <a class="btn ghost" href="https://github.com/atlantis77ut/dora-ai-package" rel="noopener">GitHub</a>
+  <section class="news-hero-section" aria-label="DORA Uyum Özeti">
+    <div class="news-hero-head">
+      <div class="news-hero-title">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span>DORA &amp; BDDK Uyum Platformu</span>
+      </div>
+      <a class="news-hero-link" href="/app/#kayit">30 gün ücretsiz başla →</a>
     </div>
 
-    <div class="stats">
-      <div class="stat"><div class="n">28/28</div><div class="l">DORA maddesi</div></div>
-      <div class="stat"><div class="n">24</div><div class="l">Süreç</div></div>
-      <div class="stat"><div class="n">36</div><div class="l">Kontrol</div></div>
-      <div class="stat"><div class="n">11</div><div class="l">Ajan rolü</div></div>
-      <div class="stat"><div class="n">15</div><div class="l">JSON şema</div></div>
-      <div class="stat"><div class="n">6</div><div class="l">ORL fazı</div></div>
+    <div class="news-top">
+      <a class="news-card" href="#nasil">
+        <div class="nc-title">28 DORA maddesi, 24 süreç ve 36 kontrol tek çalıştırılabilir çerçevede</div>
+        <div class="nc-meta">
+          <span>ORL Yaşam Döngüsü · C1–C6</span>
+          <span class="nc-badge">Kapı Doğrulaması</span>
+        </div>
+      </a>
+      <a class="news-card" href="#nedir">
+        <div class="nc-title">4 saatlik ilk olay bildirimi, BDDK sınıflandırma ve zaman çizelgesi akışı</div>
+        <div class="nc-meta">
+          <span>Olay &amp; Risk Yönetimi</span>
+          <span class="nc-badge">Gerçek Zamanlı</span>
+        </div>
+      </a>
+      <a class="news-card" href="#kanit">
+        <div class="nc-title">Hash zincirli ve Ed25519 imzalı denetim kanıt paketi tek dosyada</div>
+        <div class="nc-meta">
+          <span>Denetime Hazır Çıktı</span>
+          <span class="nc-badge">Ed25519</span>
+        </div>
+      </a>
     </div>
   </section>
 
-  <section id="nedir">
-    <h2>Üç yerde tıkanıyor</h2>
-    <p class="sub">DORA uyumu çoğu kurumda aynı üç noktada kopuyor. Paket bu üçünü aynı yerden çözüyor.</p>
+  <section class="calm-ticker-bar num" aria-label="Platform Metrikleri">
+    <span class="ticker-item">DORA <strong>28/28 madde</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">Süreç <strong>24</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">Kontrol <strong>36</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">Ajan Rolü <strong>11</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">JSON Şema <strong>15</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">ORL Fazı <strong>6</strong></span>
+    <span class="calm-ticker-sep" aria-hidden="true"></span>
+    <span class="ticker-item">Deneme <strong class="up">30 gün ücretsiz</strong></span>
+  </section>
+
+  <div class="home-seo-bar">
+    <h1>DORA uyumunu belgede bırakmayan, çalıştırılabilir platform</h1>
+    <span class="home-seo-sub">Finansal kuruluşlar için açık kaynak · AGPL-3.0</span>
+  </div>
+
+  <section class="board">
+    <p class="hero-lead">
+      28 yükümlülük maddesi 24 süreç ve 36 kontrole bağlı. Her kontrolün kanıt şartnamesi,
+      her fazın geçiş kapısı var. Kriter tutmazsa araç durur — “yaptık sayalım” teknik olarak engellenir.
+    </p>
+    <div class="cta-row">
+      <a class="btn primary" href="/app/#kayit">Ücretsiz hesap oluştur (30 gün)</a>
+      <a class="btn" href="/app/#giris">Giriş yap</a>
+      <a class="btn" href="https://github.com/atlantis77ut/dora-ai-package" rel="noopener">GitHub</a>
+    </div>
+  </section>
+
+  <section class="section" id="nedir">
+    <div class="section-head">
+      <h2>Üç yerde tıkanıyor</h2>
+    </div>
+    <p class="sub">DORA uyumu çoğu kurumda aynı üç noktada kopuyor. KontratBank DORA AI bu üçünü aynı yerden çözüyor.</p>
     <div class="grid3">
       <div class="card">
-        <div class="k">01</div>
+        <span class="k">01</span>
         <h3>Süreçler belgede kalıyor</h3>
         <p>Risk çerçevesi Word’de, olay akışı Excel’de, kanıt e-postada. Denetçi “göster” dediğinde parçalar birleşmiyor.</p>
       </div>
       <div class="card">
-        <div class="k">02</div>
+        <span class="k">02</span>
         <h3>Süreler tutmuyor</h3>
         <p>4 saatlik ilk bildirim kimin sorumluluğunda, hangi olayda saat kaçta başlıyor — yazılı değil.</p>
       </div>
       <div class="card">
-        <div class="k">03</div>
+        <span class="k">03</span>
         <h3>Ajan yetkisi tanımsız</h3>
         <p>Hangi ajanın hangi kararı verebileceği, nerede insan onayı gerektiği belirsiz.</p>
       </div>
     </div>
   </section>
 
-  <section id="nasil">
-    <h2>Altı faz, her fazın kapısı var</h2>
+  <section class="section" id="nasil">
+    <div class="section-head">
+      <h2>Altı faz, her fazın kapısı var</h2>
+    </div>
     <p class="sub">
       Kurulum ORL yaşam döngüsüyle ilerler. Her fazın sonunda çalıştırılabilir kriterler değerlendirilir;
       geçilmezse araç çıkış kodu 2 verir ve sonraki faz başlamaz.
@@ -177,8 +169,10 @@
     </div>
   </section>
 
-  <section id="kanit">
-    <h2>Kanıt zinciri, tek dosyada</h2>
+  <section class="section" id="kanit">
+    <div class="section-head">
+      <h2>Kanıt zinciri, tek dosyada</h2>
+    </div>
     <p class="sub">
       Oturumun tüm artefaktları hash zinciri ve Ed25519 imzasıyla paketlenir. Denetçi tek dosyayla
       doğrular; tek bayt değişirse paket reddedilir.
@@ -195,11 +189,13 @@ Kanıt paketi hazır: evidence-out/ob-2026-xxxxx-evidence.zip
 <span class="c">$ node bin/dora-onboard.mjs verify --bundle evidence-out/....zip</span>
 <span class="g">✓ PAKET GEÇERLİ</span> — içerik ve zincir tutarlı
     </div>
-    <p class="note">Kurulum <b>npm install gerektirmez</b>. Kapalı ağda, tarayıcısız dashboard ile çalışır.</p>
+    <p class="note">Kurulum <strong>npm install gerektirmez</strong>. Kapalı ağda, tarayıcısız dashboard ile çalışır.</p>
   </section>
 
-  <section id="fiyat">
-    <h2>Lisanslama</h2>
+  <section class="section" id="fiyat">
+    <div class="section-head">
+      <h2>Lisanslama</h2>
+    </div>
     <p class="sub">
       Çekirdek AGPL-3.0: inceleme, değerlendirme ve iç kullanım serbest.
       Kapalı ürüne gömme, ticari SaaS ve 7/24 destek ticari lisansın konusu.
@@ -207,32 +203,75 @@ Kanıt paketi hazır: evidence-out/ob-2026-xxxxx-evidence.zip
     <p class="note">Ticari lisans ve pilot koşulları için <a href="mailto:iletisim@ustauretim.com">iletisim@ustauretim.com</a>.</p>
   </section>
 
-  <section>
+  <section class="section">
     <div class="cta-band">
       <div>
-        <h2 style="margin:0 0 6px">İlk adım: 30 günlük izole kurum alanınızı açın.</h2>
+        <h2 style="margin:0 0 4px">İlk adım: 30 günlük izole kurum alanınızı açın.</h2>
         <p class="sub" style="margin:0">Kurulum gerektirmez. Kendi kurumunuz için izole DORA çalışma alanınızı saniyeler içinde başlatın.</p>
       </div>
-      <div class="cta" style="margin:0">
+      <div class="cta-row">
         <a class="btn primary" href="/app/#kayit">Ücretsiz hesap oluştur</a>
-        <a class="btn ghost" href="/app/#giris">Giriş yap</a>
+        <a class="btn" href="/app/#giris">Giriş yap</a>
       </div>
     </div>
   </section>
 
 </main>
 
-<footer>
-  <div class="wrap row">
-    <div>© 2026 ustauretim · AGPL-3.0 (çekirdek) · ticari lisans ayrı</div>
+<footer class="site-footer">
+  <div class="container row">
+    <div>© 2026 KontratBank / ustauretim · AGPL-3.0 (çekirdek)</div>
     <div>
       <a href="/app/#kayit">Ücretsiz dene</a> ·
       <a href="/app/#giris">Giriş</a> ·
-      <a href="/kvkk">KVKK & Gizlilik</a> ·
+      <a href="/kvkk">KVKK &amp; Gizlilik</a> ·
       <a href="https://github.com/atlantis77ut/dora-ai-package" rel="noopener">GitHub</a>
     </div>
   </div>
 </footer>
 
+<nav class="cmc-bottom-nav" aria-label="Mobil alt menü">
+  <a href="#ozet" class="active">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+    </svg>
+    <span>Özet</span>
+  </a>
+  <a href="#nasil">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+      <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+      <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+      <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+    </svg>
+    <span>6 Faz</span>
+  </a>
+  <a href="#kanit">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+      <path d="m9 12 2 2 4-4"></path>
+    </svg>
+    <span>Kanıt</span>
+  </a>
+  <a href="/app/#giris">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+      <polyline points="10 17 15 12 10 7"></polyline>
+      <line x1="15" y1="12" x2="3" y2="12"></line>
+    </svg>
+    <span>Giriş</span>
+  </a>
+  <a href="/app/#kayit" class="accent-tab">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+      <circle cx="8.5" cy="7" r="4"></circle>
+      <line x1="20" y1="8" x2="20" y2="14"></line>
+      <line x1="23" y1="11" x2="17" y2="11"></line>
+    </svg>
+    <span>Ücretsiz</span>
+  </a>
+</nav>
+
+<script src="/site/site.js" defer></script>
 </body>
 </html>
