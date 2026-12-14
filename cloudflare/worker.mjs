@@ -25,6 +25,48 @@ const RESET_TTL_MS = 30 * 60 * 1000;
 const EVIDENCE_FORMAT = 'dora-evidence-v1';
 const LICENSE_PREFIX = 'DORA-LIC-v1';
 
+const CROSSWALK_ROWS = [
+  { dora: 'Madde 5–6', pillar: 'Yönetişim & Kurul Sorumluluğu', bddk: 'BSEBY m.4–7 (Üst Yönetim ve Bilgi Güvenliği Komitesi)', kvkk: 'KVKK m.12 (Veri Sorumlusu Yükümlülüğü)', todeb: 'TCMB Ödeme Yön. m.11 (İç Kontrol)', status: 'Kapsanıyor' },
+  { dora: 'Madde 7–10', pillar: 'BT Risk Yönetimi & Varlık Envanteri', bddk: 'BSEBY m.8–14 (BT Risk Yönetimi ve Envanter)', kvkk: 'KVKK m.12/1 (Teknik ve İdari Tedbirler)', todeb: 'TCMB Ödeme Yön. m.12 (Bilgi Sistemleri)', status: 'Kapsanıyor' },
+  { dora: 'Madde 11–13', pillar: 'İş Sürekliliği, Yedekleme & Kurtarma', bddk: 'BSEBY m.19–22 (İş Sürekliliği ve Olağanüstü Durum Merkezi)', kvkk: 'KVKK m.12 (Erişilebilirlik ve Kurtarma)', todeb: 'TCMB Tebliğ m.18 (Yedeklilik & RTO/RPO)', status: 'Kapsanıyor' },
+  { dora: 'Madde 17–20', pillar: 'Büyük BT Olayı Sınıflandırma & 4s/72s Bildirim', bddk: 'BSEBY m.17 & SOME Siber Olay Bildirim Usulleri', kvkk: 'KVKK m.12/5 (72 Saat Veri İhlali Bildirimi)', todeb: 'TCMB Olay Bildirim Yükümlülüğü', status: 'Kapsanıyor' },
+  { dora: 'Madde 24–27', pillar: 'Dijital Operasyonel Dayanıklılık Testleri & TLPT', bddk: 'BSEBY m.16 (Sızma Testleri ve Zafiyet Yönetimi)', kvkk: 'KVKK Veri Güvenliği Rehberi (Düzenli Denetim)', todeb: 'TCMB Bağımsız Bilgi Sistemleri Denetimi', status: 'Kapsanıyor' },
+  { dora: 'Madde 28–29', pillar: 'ICT Üçüncü Taraf Risk & Kayıt Defteri (RoI)', bddk: 'BSEBY m.29–33 (Dış Hizmet Alımı ve Tedarikçi Riski)', kvkk: 'KVKK m.12/2 (Veri İşleyen Denetimi)', todeb: 'TCMB Dış Hizmet Alımı Kuralları', status: 'Kapsanıyor' },
+  { dora: 'Madde 30', pillar: 'ICT Sözleşme Zorunlu Hükümleri (Denetim, Fesih, SLA)', bddk: 'BSEBY m.31 (Dış Hizmet Sözleşmesi Asgari Unsurları)', kvkk: 'KVKK Veri İşleme Sözleşmesi / Ek Protokol', todeb: 'TCMB Dış Hizmet Sözleşme Şartları', status: 'Kapsanıyor' },
+  { dora: 'Madde 45', pillar: 'Siber Tehdit İstihbaratı Paylaşımı', bddk: 'BSEBY m.18 (Finansal Sektör Siber İstihbarat / USOM)', kvkk: 'KVKK m.5–6 (Hukuka Uygun Paylaşım)', todeb: 'TÖDEB Sektörel Bilgi Paylaşımı', status: 'Kapsanıyor' },
+];
+
+const ART30_CLAUSES = [
+  { id: '30.2.a', title: 'Hizmet kapsamı ve açık tanım', ref: 'DORA m.30(2)(a)', rx: /(hizmet\s*(kapsam|tan[ıi]m)|scope\s*of\s*service|sunulacak\s*hizmet|service\s*description)/i, rec: 'Sözleşmeye tüm ICT hizmetlerinin kapsamını, modüllerini ve teslimat sınırlarını netleştiren Hizmet Tanımı eki eklenmelidir.' },
+  { id: '30.2.b', title: 'Veri yerleşimi ve işleme lokasyonu', ref: 'DORA m.30(2)(b)', rx: /(veri\s*(merkezi|lokasyon|konum|bar[ıi]nd[ıi]rma)|t[üu]rkiye\s*s[ıi]n[ıi]rlar|data\s*location|residency|region)/i, rec: 'Verilerin işleneceği ve saklanacağı ülke/veri merkezi konumları ile konum değişikliğinde ön bildirim zorunluluğu belirtilmelidir.' },
+  { id: '30.2.c', title: 'Veri güvenliği, bütünlük ve şifreleme', ref: 'DORA m.30(2)(c)', rx: /(şifreleme|encryption|gizlilik|confidential|b[üu]t[üu]nl[üu]k|integrity|kvkk|iso\s*27001)/i, rec: 'Aktarım ve depolama sırasında şifreleme, erişim kontrolü ve KVKK/BSEBY güvenlik standartlarına uyum taahhüdü eklenmelidir.' },
+  { id: '30.2.d', title: 'Fesih/iflas halinde veri iadesi ve erişim', ref: 'DORA m.30(2)(d)', rx: /(veri\s*(iade|aktar[ıi]m|silme|teslim)|data\s*return|portability|iflas|insolvency)/i, rec: 'Tedarikçinin iflası veya sözleşme feshinde kurum verilerinin makinece okunabilir formatta eksiksiz iadesi garanti altına alınmalıdır.' },
+  { id: '30.2.e', title: 'Hizmet seviyesi hedefleri (SLA / RTO / RPO)', ref: 'DORA m.30(2)(e)', rx: /(\bsla\b|\brto\b|\brpo\b|hizmet\s*seviye|kesinti\s*s[üu]resi|uptime|availability|99\.)/i, rec: 'Ölçülebilir kesinti süresi, RTO/RPO hedefleri ve SLA ihlallerinde düzeltici eylem/cezai şart mekanizması tanımlanmalıdır.' },
+  { id: '30.2.f', title: 'Siber olay desteği ve 4 saatlik bildirim', ref: 'DORA m.30(2)(f)', rx: /(olay\s*bildirim|4\s*saat|24\s*saat|siber\s*olay|incident\s*(notif|report|response)|some|usom)/i, rec: 'Büyük ICT olaylarında tedarikçinin ek ücret talep etmeksizin 4 saat içinde kuruma bildirim ve kök neden desteği sunması zorunlu kılınmalıdır.' },
+  { id: '30.2.g', title: 'Düzenleyici kurum (BDDK/ESAs) iş birliği', ref: 'DORA m.30(2)(g)', rx: /(bddk|tcmb|d[üu]zenleyici|yetkili\s*otorite|competent\s*authorit|regulator)/i, rec: 'Tedarikçinin BDDK, TCMB ve ilgili yetkili otoritelerle tam iş birliği yapma yükümlülüğü açıkça yazılmalıdır.' },
+  { id: '30.2.h', title: 'Fesih hakları ve asgari bildirim süresi', ref: 'DORA m.30(2)(h)', rx: /(fesih|termination|hakl[ıi]\s*neden|bildirim\s*s[üu]resi|notice\s*period)/i, rec: 'Tekrarlanan SLA ihlali, güvenlik zafiyeti veya düzenleyici talimatında tek taraflı haklı fesih hakkı tanımlanmalıdır.' },
+  { id: '30.3.a', title: 'Sınırsız denetim ve yerinde inceleme hakkı', ref: 'DORA m.30(3)(a)', rx: /(denetim\s*hakk|yerinde\s*inceleme|audit\s*right|inspection|ba[ğg][ıi]ms[ıi]z\s*denetim)/i, rec: 'Kurumun, atadığı bağımsız denetçilerin ve BDDK’nın tedarikçi tesislerinde sınırsız denetim ve erişim hakkı sözleşmeye eklenmelidir.' },
+  { id: '30.3.c', title: 'Alt yüklenici onayı ve çıkış stratejisi', ref: 'DORA m.30(3)(c)', rx: /(alt\s*y[üu]klenici|subcontract|ç[ıi]k[ıi]ş\s*(plan|strateji)|exit\s*(plan|strateg)|ge[çc]iş\s*d[öo]nemi)/i, rec: 'Kritik hizmetlerin alt yükleniciye devrinde yazılı kurum onayı ve kesintisiz geçiş için zorunlu çıkış planı (exit strategy) eklenmelidir.' },
+];
+
+function analyzeArt30Contract(text) {
+  const src = String(text ?? '').slice(0, 60000);
+  const results = ART30_CLAUSES.map((c) => {
+    const m = src.match(c.rx);
+    return {
+      id: c.id,
+      ref: c.ref,
+      title: c.title,
+      found: Boolean(m),
+      match: m ? m[0] : null,
+      recommendation: m ? null : c.rec,
+    };
+  });
+  const foundCount = results.filter((r) => r.found).length;
+  const score = Math.round((foundCount / results.length) * 100);
+  return { score, found: foundCount, total: results.length, clauses: results };
+}
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -995,8 +1037,103 @@ async function handleApi(req, env, urlPath, method) {
       ],
     });
     await setArtifact(env, tid, sid, 'go-live.json', { shadow_days: 14, semi_auto_days: 14, mos_dashboard: true, regwatch_agent: true, annual_review_date: `${new Date().getFullYear() + 1}-01-15`, decided_at: nowIso });
+    // Örnek DORA RoI (ICT Üçüncü Taraf Kayıt Defteri) verileri
+    const curRoi = await kvGet(env.DB, kvKey(tid, 'roi_vendors'), []);
+    if (!Array.isArray(curRoi) || curRoi.length === 0) {
+      await kvSet(env.DB, kvKey(tid, 'roi_vendors'), [
+        { id: 'ROI-001', provider_name: 'FinPay Gateway A.Ş.', lei_or_tax_id: '78900012345678901234', country: 'TR', service_type: 'Ödeme Ağ Geçidi (FAST/EFT)', critical_function: 'SVC-001 FAST & EFT Ödeme Altyapısı', subcontractors: 'Türk Telekom Veri Merkezi', contract_start: '2025-01-01', contract_end: '2027-12-31', exit_plan: 'Var (90 gün geçiş)', art30_status: 'Uyumlu (90%)' },
+        { id: 'ROI-002', provider_name: 'Cloudflare Inc.', lei_or_tax_id: '5493008L2T5S7K4V3J12', country: 'US', service_type: 'WAF / DDoS / Edge CDN', critical_function: 'SVC-003 Mobil & İnternet Bankacılığı', subcontractors: 'Yerel PoP İş Ortakları', contract_start: '2025-06-01', contract_end: '2026-12-31', exit_plan: 'Var (30 gün DNS geçiş)', art30_status: 'İncelemede (70%)' },
+        { id: 'ROI-003', provider_name: 'Anadolu HSM & Kart Sistemleri', lei_or_tax_id: '3210987654', country: 'TR', service_type: 'HSM & Kart Switch', critical_function: 'SVC-002 Kartlı Ödeme & POS Switch', subcontractors: 'Yok', contract_start: '2024-03-15', contract_end: '2027-03-14', exit_plan: 'Güncellenmeli', art30_status: 'Eksik Madde (60%)' },
+      ]);
+    }
     await addAudit(env, tid, me.user.username, 'demo_seed', sid);
     return jsonRes(req, 201, { ok: true, session: demoSession });
+  }
+
+  // ── DORA Register of Information (RoI — ICT Üçüncü Taraf Kayıt Defteri) ──
+  if (normPath === '/api/roi' && method === 'GET') {
+    const vendors = await kvGet(env.DB, kvKey(tid, 'roi_vendors'), []);
+    return jsonRes(req, 200, { ok: true, vendors: Array.isArray(vendors) ? vendors : [] });
+  }
+  if (normPath === '/api/roi.csv' && method === 'GET') {
+    const vendors = await kvGet(env.DB, kvKey(tid, 'roi_vendors'), []);
+    const header = ['ID', 'Tedarikci Adi', 'LEI / VKN', 'Ulke', 'ICT Hizmet Turu', 'Kritik Is Fonksiyonu', 'Alt Yukleniciler', 'Sozlesme Baslangic', 'Sozlesme Bitis', 'Cikis Plani', 'DORA m.30 Durumu'];
+    const lines = [header.map(csvCell).join(',')];
+    for (const v of (Array.isArray(vendors) ? vendors : [])) {
+      lines.push([v.id, v.provider_name, v.lei_or_tax_id, v.country, v.service_type, v.critical_function, v.subcontractors, v.contract_start, v.contract_end, v.exit_plan, v.art30_status].map(csvCell).join(','));
+    }
+    return new Response('\uFEFF' + lines.join('\r\n') + '\r\n', {
+      status: 200,
+      headers: withSecurityHeaders(req, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="dora-roi-kayit-defteri.csv"', 'Cache-Control': 'no-store' }),
+    });
+  }
+  if (normPath === '/api/roi' && method === 'POST') {
+    if (me.user.role === 'auditor') return jsonRes(req, 403, { ok: false, error: 'denetçi salt-okunur roldedir' });
+    const body = await readJsonBody(req);
+    const name = String(body.provider_name ?? '').trim().slice(0, 140);
+    if (name.length < 2) return jsonRes(req, 400, { ok: false, error: 'tedarikçi adı gerekli' });
+    const list = await kvGet(env.DB, kvKey(tid, 'roi_vendors'), []);
+    const vendors = Array.isArray(list) ? list : [];
+    const item = {
+      id: String(body.id || `ROI-${String(vendors.length + 1).padStart(3, '0')}`).slice(0, 30),
+      provider_name: name,
+      lei_or_tax_id: String(body.lei_or_tax_id ?? '').trim().slice(0, 40),
+      country: String(body.country ?? 'TR').trim().toUpperCase().slice(0, 4),
+      service_type: String(body.service_type ?? '').trim().slice(0, 120),
+      critical_function: String(body.critical_function ?? '').trim().slice(0, 140),
+      subcontractors: String(body.subcontractors ?? 'Yok').trim().slice(0, 160),
+      contract_start: String(body.contract_start ?? '').trim().slice(0, 10),
+      contract_end: String(body.contract_end ?? '').trim().slice(0, 10),
+      exit_plan: String(body.exit_plan ?? 'Planlanıyor').trim().slice(0, 80),
+      art30_status: String(body.art30_status ?? 'İncelemede').trim().slice(0, 40),
+    };
+    const idx = vendors.findIndex((x) => x.id === item.id);
+    if (idx >= 0) vendors[idx] = item; else vendors.push(item);
+    await kvSet(env.DB, kvKey(tid, 'roi_vendors'), vendors.slice(0, 500));
+    await addAudit(env, tid, me.user.username, 'roi_save', `${item.id} (${item.provider_name})`);
+    return jsonRes(req, 200, { ok: true, vendor: item, vendors });
+  }
+  const roiDel = normPath.match(/^\/api\/roi\/([A-Za-z0-9._-]+)$/);
+  if (roiDel && method === 'DELETE') {
+    if (me.user.role !== 'admin') return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    const list = await kvGet(env.DB, kvKey(tid, 'roi_vendors'), []);
+    const next = (Array.isArray(list) ? list : []).filter((x) => x.id !== roiDel[1]);
+    await kvSet(env.DB, kvKey(tid, 'roi_vendors'), next);
+    await addAudit(env, tid, me.user.username, 'roi_delete', roiDel[1]);
+    return jsonRes(req, 200, { ok: true, vendors: next });
+  }
+
+  // ── BDDK BGYS / KVKK / TCMB ↔ DORA Çapraz Eşleştirme Matrisi ───────────
+  if (normPath === '/api/crosswalk' && method === 'GET') {
+    return jsonRes(req, 200, { ok: true, rows: CROSSWALK_ROWS });
+  }
+  if (normPath === '/api/crosswalk.csv' && method === 'GET') {
+    const header = ['DORA Maddesi', 'Uyum Alani', 'BDDK BSEBY Karsiligi', 'KVKK (6698) Karsiligi', 'TCMB / TODEB Karsiligi', 'Durum'];
+    const lines = [header.map(csvCell).join(','), ...CROSSWALK_ROWS.map((r) => [r.dora, r.pillar, r.bddk, r.kvkk, r.todeb, r.status].map(csvCell).join(','))];
+    return new Response('\uFEFF' + lines.join('\r\n') + '\r\n', {
+      status: 200,
+      headers: withSecurityHeaders(req, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="dora-bddk-kvkk-eslestirme.csv"', 'Cache-Control': 'no-store' }),
+    });
+  }
+
+  // ── DORA Madde 30 ICT Sözleşme Boşluk Analizi ──────────────────────────
+  if (normPath === '/api/contracts/analyze' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const text = String(body.text ?? '').trim();
+    if (text.length < 30) return jsonRes(req, 400, { ok: false, error: 'analiz için en az 30 karakterlik sözleşme metni girin' });
+    const title = String(body.title ?? 'ICT Tedarikçi Sözleşmesi').trim().slice(0, 120);
+    const report = analyzeArt30Contract(text);
+    const history = await kvGet(env.DB, kvKey(tid, 'contract_analyses'), []);
+    const arr = Array.isArray(history) ? history : [];
+    const rec = { id: 'CNT-' + crypto.randomBytes(3).toString('hex').toUpperCase(), title, analyzed_at: new Date().toISOString(), by: me.user.username, score: report.score, found: report.found, total: report.total };
+    arr.unshift(rec);
+    await kvSet(env.DB, kvKey(tid, 'contract_analyses'), arr.slice(0, 50));
+    await addAudit(env, tid, me.user.username, 'contract_analyze', `${title} (${report.score}%)`);
+    return jsonRes(req, 200, { ok: true, title, record: rec, ...report });
+  }
+  if (normPath === '/api/contracts/history' && method === 'GET') {
+    const history = await kvGet(env.DB, kvKey(tid, 'contract_analyses'), []);
+    return jsonRes(req, 200, { ok: true, history: Array.isArray(history) ? history : [] });
   }
 
   if (normPath === '/api/auth/refresh' && method === 'POST') {

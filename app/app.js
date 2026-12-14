@@ -2613,12 +2613,234 @@ function startTranslator() {
   });
 }
 
+/* ── Faz 2: DORA RoI, BDDK/KVKK Matrisi ve Madde 30 Sözleşme Analizi ── */
+
+function viewRoi() {
+  return `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <h2>ICT Üçüncü Taraf Kayıt Defteri (DORA RoI)</h2>
+          <p class="sub">DORA Madde 28–29 kapsamında kritik iş fonksiyonlarını destekleyen tüm BT tedarikçileri ve alt yüklenicileri.</p>
+        </div>
+        <a class="ghost" href="/api/roi.csv" style="padding:8px 14px">EBA / DORA RoI CSV İndir ↓</a>
+      </div>
+      <div style="overflow-x:auto;margin-top:12px">
+        <table>
+          <thead><tr><th>ID</th><th>Tedarikçi</th><th>LEI / VKN</th><th>Ülke</th><th>Hizmet</th><th>Kritik Fonksiyon</th><th>Alt Yüklenici</th><th>Çıkış Planı</th><th>m.30</th><th></th></tr></thead>
+          <tbody id="roiBody"><tr><td colspan="10" class="sub">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Yeni ICT Tedarikçisi Ekle</h2>
+      <div class="grid k3">
+        <div><label class="sub">Tedarikçi adı *</label><input id="roiName" placeholder="Örn. Bulut Ödeme A.Ş."></div>
+        <div><label class="sub">LEI / VKN</label><input id="roiLei" placeholder="20 hane LEI veya VKN"></div>
+        <div><label class="sub">Ülke (ISO)</label><input id="roiCountry" value="TR" maxlength="4"></div>
+      </div>
+      <div class="grid k3" style="margin-top:10px">
+        <div><label class="sub">ICT hizmet türü</label><input id="roiSvc" placeholder="Ödeme Ağ Geçidi / Bulut / WAF"></div>
+        <div><label class="sub">Kritik iş fonksiyonu</label><input id="roiFn" placeholder="SVC-001 FAST & EFT"></div>
+        <div><label class="sub">Alt yükleniciler</label><input id="roiSub" placeholder="Veri merkezi / bulut bölgesi"></div>
+      </div>
+      <div class="grid k3" style="margin-top:10px">
+        <div><label class="sub">Sözleşme bitiş</label><input id="roiEnd" type="date"></div>
+        <div><label class="sub">Çıkış planı</label><input id="roiExit" placeholder="Var (90 gün geçiş)"></div>
+        <div><label class="sub">DORA m.30 durumu</label><input id="roiArt30" placeholder="Uyumlu / İncelemede / Eksik"></div>
+      </div>
+      <div class="actions"><button class="primary" id="roiAdd">Kayıt defterine ekle</button></div>
+    </div>`;
+}
+
+async function bindRoi() {
+  async function load() {
+    try {
+      const r = await api('/api/roi');
+      const list = r.vendors || [];
+      $('#roiBody').innerHTML = list.length
+        ? list.map((v) => `<tr>
+            <td class="mono">${esc(v.id)}</td>
+            <td><b>${esc(v.provider_name)}</b></td>
+            <td class="mono">${esc(v.lei_or_tax_id || '—')}</td>
+            <td>${esc(v.country || 'TR')}</td>
+            <td>${esc(v.service_type || '—')}</td>
+            <td>${esc(v.critical_function || '—')}</td>
+            <td>${esc(v.subcontractors || '—')}</td>
+            <td>${esc(v.exit_plan || '—')}</td>
+            <td><span class="pill ${String(v.art30_status).includes('Uyumlu') ? 'ok' : String(v.art30_status).includes('Eksik') ? 'bad' : 'warn'}">${esc(v.art30_status || '—')}</span></td>
+            <td>${isAdmin() ? `<button class="danger roi-del" data-id="${esc(v.id)}" style="padding:4px 8px;font-size:11.5px">Sil</button>` : ''}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="10" class="sub">Henüz tedarikçi kaydı yok. Aşağıdan ekleyebilir veya Genel Bakış ekranından 10 sn demo verisi yükleyebilirsiniz.</td></tr>';
+      document.querySelectorAll('.roi-del').forEach((b) =>
+        b.addEventListener('click', async () => {
+          try {
+            await api('/api/roi/' + encodeURIComponent(b.dataset.id), { method: 'DELETE' });
+            toast('Tedarikçi silindi', 'ok');
+            load();
+          } catch (e) { toast(e.message, 'bad'); }
+        }),
+      );
+    } catch (e) {
+      $('#roiBody').innerHTML = `<tr><td colspan="10" class="sub">${esc(e.message)}</td></tr>`;
+    }
+  }
+  await load();
+  $('#roiAdd')?.addEventListener('click', async () => {
+    try {
+      await api('/api/roi', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider_name: $('#roiName').value,
+          lei_or_tax_id: $('#roiLei').value,
+          country: $('#roiCountry').value,
+          service_type: $('#roiSvc').value,
+          critical_function: $('#roiFn').value,
+          subcontractors: $('#roiSub').value,
+          contract_end: $('#roiEnd').value,
+          exit_plan: $('#roiExit').value,
+          art30_status: $('#roiArt30').value,
+        }),
+      });
+      toast('RoI kaydı eklendi', 'ok');
+      $('#roiName').value = '';
+      load();
+    } catch (e) { toast(e.message, 'bad'); }
+  });
+}
+
+function viewUyum() {
+  return `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <h2>DORA ↔ BDDK BSEBY ↔ KVKK ↔ TCMB Eşleştirme Matrisi</h2>
+          <p class="sub">Tek uyum çalışmasıyla hangi yerel regülasyon maddelerinin aynı anda kapatıldığını görün.</p>
+        </div>
+        <a class="ghost" href="/api/crosswalk.csv" style="padding:8px 14px">Eşleştirme CSV İndir ↓</a>
+      </div>
+      <div style="margin:12px 0"><input id="cwFilter" placeholder="Madde veya başlık ara (ör. 4 saat, dış hizmet, KVKK, BSEBY)…"></div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>DORA</th><th>Uyum Alanı</th><th>BDDK BSEBY</th><th>KVKK (6698)</th><th>TCMB / TÖDEB</th><th>Durum</th></tr></thead>
+          <tbody id="cwBody"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+async function bindUyum() {
+  let rows = [];
+  function draw(q = '') {
+    const k = q.trim().toLowerCase();
+    const list = k ? rows.filter((r) => Object.values(r).some((v) => String(v).toLowerCase().includes(k))) : rows;
+    $('#cwBody').innerHTML = list.map((r) => `<tr>
+      <td class="mono">${esc(r.dora)}</td>
+      <td><b>${esc(r.pillar)}</b></td>
+      <td>${esc(r.bddk)}</td>
+      <td>${esc(r.kvkk)}</td>
+      <td>${esc(r.todeb)}</td>
+      <td><span class="pill ok">${esc(r.status)}</span></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="sub">Eşleşen kayıt yok.</td></tr>';
+  }
+  try {
+    const r = await api('/api/crosswalk');
+    rows = r.rows || [];
+    draw();
+  } catch (e) {
+    $('#cwBody').innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`;
+  }
+  $('#cwFilter')?.addEventListener('input', (e) => draw(e.target.value));
+}
+
+function viewSozlesme() {
+  return `
+    <div class="card">
+      <h2>DORA Madde 30 ICT Sözleşme Boşluk Analizi</h2>
+      <p class="sub">Tedarikçi ICT sözleşme metnini yapıştırın; sistem DORA Madde 30(2) ve 30(3) kapsamındaki 10 zorunlu hükmü tarar, eksikleri ve önerilen hukuki metinleri çıkarır.</p>
+      <div class="row"><label>Sözleşme / Tedarikçi adı</label><input id="cntTitle" placeholder="Örn. FinPay Bulut Hizmet Sözleşmesi 2026"></div>
+      <textarea id="cntText" style="min-height:170px" placeholder="Sözleşme metnini buraya yapıştırın (TR veya EN)…"></textarea>
+      <div class="actions">
+        <button class="primary" id="cntRun">DORA Madde 30 Analiz Et</button>
+        <button class="ghost-btn" id="cntSample">Örnek sözleşme metni yükle</button>
+      </div>
+      <div id="cntOut" style="margin-top:16px"></div>
+    </div>
+    <div class="card">
+      <h2>Son Sözleşme Analizleri</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Sözleşme</th><th>Skor</th><th>Kapsanan</th><th>Analiz Eden</th><th>Tarih</th></tr></thead>
+        <tbody id="cntHist"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
+      </table>
+    </div>`;
+}
+
+async function bindSozlesme() {
+  async function loadHist() {
+    try {
+      const r = await api('/api/contracts/history');
+      const h = r.history || [];
+      $('#cntHist').innerHTML = h.length
+        ? h.map((x) => `<tr><td class="mono">${esc(x.id)}</td><td><b>${esc(x.title)}</b></td>
+            <td><span class="pill ${x.score >= 80 ? 'ok' : x.score >= 50 ? 'warn' : 'bad'}">${x.score}%</span></td>
+            <td>${x.found} / ${x.total}</td><td>${esc(x.by)}</td><td>${new Date(x.analyzed_at).toLocaleString('tr-TR')}</td></tr>`).join('')
+        : '<tr><td colspan="6" class="sub">Henüz analiz yapılmadı.</td></tr>';
+    } catch { /* yoksay */ }
+  }
+  await loadHist();
+
+  $('#cntSample')?.addEventListener('click', () => {
+    $('#cntTitle').value = 'Örnek Ödeme Ağ Geçidi ICT Hizmet Sözleşmesi';
+    $('#cntText').value =
+      'Madde 1 - Hizmet Kapsamı: Tedarikçi, Kurum için FAST ve kartlı ödeme ağ geçidi altyapısını %99.95 SLA hedefiyle sunacaktır. RTO 1 saat, RPO 0 olarak belirlenmiştir.\n' +
+      'Madde 4 - Veri Merkezi ve Güvenlik: Tüm veriler Türkiye sınırları içindeki ISO 27001 sertifikalı veri merkezlerinde şifreleme ile saklanır ve KVKK hükümlerine uyulur.\n' +
+      'Madde 7 - Siber Olay Bildirimi: Tedarikçi, büyük bir siber olay tespitinde en geç 4 saat içinde Kuruma yazılı bildirim yapar ve kök neden analizinde destek sağlar.\n' +
+      'Madde 11 - Fesih: Tekrarlanan SLA ihlallerinde Kurum 30 gün bildirim süresiyle haklı nedenle fesih hakkına sahiptir.';
+    toast('Örnek sözleşme metni dolduruldu — şimdi Analiz Et düğmesine basın', 'ok');
+  });
+
+  $('#cntRun')?.addEventListener('click', async () => {
+    const out = $('#cntOut');
+    out.innerHTML = '<p class="sub">Analiz ediliyor…</p>';
+    try {
+      const r = await api('/api/contracts/analyze', {
+        method: 'POST',
+        body: JSON.stringify({ title: $('#cntTitle').value, text: $('#cntText').value }),
+      });
+      const cls = r.score >= 80 ? 'ok' : r.score >= 50 ? 'warn' : 'bad';
+      out.innerHTML = `
+        <div class="grid k3" style="margin-bottom:14px">
+          ${stat(r.score + '%', 'DORA m.30 Uyum Skoru', r.score >= 80 ? 'güçlü uyum' : r.score >= 50 ? 'eksik maddeler var' : 'yüksek sözleşme riski')}
+          ${stat(r.found + ' / ' + r.total, 'Kapsanan Zorunlu Hüküm', 'Madde 30(2) ve 30(3)')}
+          ${stat(r.total - r.found, 'Eksik Hüküm', 'ek protokol önerisi aşağıda')}
+        </div>
+        <table>
+          <thead><tr><th>Referans</th><th>Zorunlu Hüküm</th><th>Durum</th><th>Bulgu / Önerilen Ek Protokol</th></tr></thead>
+          <tbody>${(r.clauses || []).map((c) => `<tr>
+            <td class="mono">${esc(c.ref)}</td>
+            <td><b>${esc(c.title)}</b></td>
+            <td><span class="pill ${c.found ? 'ok' : 'bad'}">${c.found ? 'Mevcut' : 'Eksik'}</span></td>
+            <td>${c.found ? `<span class="sub">Eşleşme: "${esc(c.match)}"</span>` : `<span>${esc(c.recommendation)}</span>`}</td>
+          </tr>`).join('')}</tbody>
+        </table>`;
+      toast(`Analiz tamamlandı: %${r.score} (${r.found}/${r.total})`, cls === 'ok' ? 'ok' : 'warn');
+      loadHist();
+    } catch (e) {
+      out.innerHTML = '';
+      toast(e.message, 'bad');
+    }
+  });
+}
+
 /* ── router ───────────────────────────────────────────── */
 
 const ROUTES = {
   durum: { title: 'Durum', sub: 'Kurulumunuzun durumu', render: viewDurum, bind: bindCommon, roles: ['user', 'admin'] },
   genel: { title: 'Genel bakış', sub: 'Teknik özet', render: viewGenel, bind: bindCommon, roles: ['admin'] },
   kurulum: { title: 'Kurulum', sub: 'Hizmetler, toleranslar ve adım denetimi', render: viewKurulum, bind: bindKurulum, roles: ['user', 'admin'] },
+  roi: { title: 'Üçüncü Taraf (RoI)', sub: 'DORA ICT tedarikçi kayıt defteri ve CSV dışa aktarımı', render: viewRoi, bind: bindRoi, roles: ['user', 'admin', 'auditor'] },
+  sozlesme: { title: 'Sözleşme Analizi', sub: 'DORA Madde 30 zorunlu hüküm ve boşluk tarayıcısı', render: viewSozlesme, bind: bindSozlesme, roles: ['user', 'admin', 'auditor'] },
+  uyum: { title: 'BDDK & KVKK Matrisi', sub: 'DORA ↔ BDDK BSEBY ↔ KVKK ↔ TCMB eşleştirmesi', render: viewUyum, bind: bindUyum, roles: ['user', 'admin', 'auditor'] },
   kurum: { title: 'Kurum bilgileri', sub: 'Temel bilgiler', render: viewKurum, bind: bindKurum, roles: ['user', 'admin'] },
   parola: { title: 'Parolamı değiştir', sub: 'Hesap güvenliği', render: viewParola, bind: bindParola, roles: ['user', 'admin'] },
   guvenlik: { title: 'Güvenlik', sub: 'İki adımlı doğrulama', render: viewGuvenlik, bind: bindGuvenlik, roles: ['user', 'admin'] },
@@ -2643,6 +2865,9 @@ function navItems() {
         ['genel', 'Genel bakış'],
         ['kurum', 'Kurum profili'],
         ['kurulum', 'Kurulum'],
+        ['roi', 'Üçüncü Taraf (RoI)'],
+        ['sozlesme', 'Sözleşme Analizi'],
+        ['uyum', 'BDDK & KVKK'],
         ['entegrasyonlar', 'Entegrasyonlar'],
         ['envanter', 'Envanter'],
         ['ajanlar', 'Ajanlar'],
@@ -2654,6 +2879,9 @@ function navItems() {
       ]
     : [
         ['durum', 'Durum'],
+        ['roi', 'Üçüncü Taraf (RoI)'],
+        ['sozlesme', 'Sözleşme Analizi'],
+        ['uyum', 'BDDK & KVKK'],
         ['ara', 'Ara'],
         ['kurulum', 'Kurulum'],
         ['kurum', 'Kurum bilgileri'],
