@@ -307,6 +307,86 @@ h2 { font-size: clamp(21px, 2.5vw, 28px); margin: 0 0 8px; letter-spacing: -0.3p
 
 .note { color: var(--muted); font-size: 13px; margin-top: 10px; }
 
+/* ── 2 Dakikalık DORA Hazırlık Testi ───────────────────────────────── */
+.quiz-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 22px;
+}
+.quiz-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quiz-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.quiz-q {
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+.quiz-opts {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.q-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.q-btn:hover { color: var(--ink); }
+.q-btn.on { background: var(--accent); border-color: transparent; color: #fff; }
+.q-btn.on-warn { background: var(--warn); border-color: transparent; color: #161d2b; }
+.q-btn.on-ok { background: var(--pos); border-color: transparent; color: #08130e; }
+
+.quiz-result {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--band-bg);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.quiz-score-box { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.quiz-score { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; }
+.quiz-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+}
+.quiz-gaps { width: 100%; margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+
+@media (max-width: 720px) {
+  .quiz-row { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .quiz-opts { width: 100%; }
+  .q-btn { flex: 1; text-align: center; }
+}
+
 .cta-band {
   background: var(--band-bg);
   border: 1px solid var(--border);

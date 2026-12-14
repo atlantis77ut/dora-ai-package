@@ -21,6 +21,7 @@ const state = {
   version: '—',
   user: null,
   role: null,
+  tenant: null,
   needsBootstrap: false,
   selfSignup: false,
   turnstileSiteKey: '',
@@ -46,6 +47,7 @@ const INT_LABELS = {
   itsm: { title: 'Destek / talep sistemi', hint: 'Olay kayıtlarının açıldığı sistem (ITSM)', vendors: ['servicenow', 'jira', 'freshservice', 'topdesk'] },
   grc: { title: 'Uyum yönetimi', hint: 'Kontroller ve risk kayıtları (GRC)', vendors: ['archer', 'servicenow_grc', 'metricstream', 'logicmanager'] },
   cmdb: { title: 'Varlık envanteri', hint: 'Sunucu ve sistem listesi (CMDB)', vendors: ['servicenow_cmdb', 'device42', 'custom_api'] },
+  webhook: { title: 'Uyarı Webhook (Teams / Slack)', hint: '4 saat olay bildirimi ve kritik SLA alarmları', vendors: ['microsoft_teams', 'slack', 'generic_webhook'] },
 };
 
 const esc = (v) =>
@@ -295,6 +297,7 @@ async function loadState() {
   const meBody = await me.json();
   state.user = meBody.user;
   state.role = state.user.role;
+  state.tenant = meBody.tenant || null;
   state.exp = meBody.exp;
   state.sessionHours = meBody.session_hours;
 
@@ -325,6 +328,19 @@ const noSession = (msg) => `
     <p class="sub">${esc(msg)}</p>
     <div class="actions"><button class="primary" id="newSession">Kurulumu başlat</button></div>
   </div>`;
+
+async function seedDemoData(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Demo yükleniyor…'; }
+  try {
+    const r = await api('/api/demo/seed', { method: 'POST', body: '{}' });
+    toast('Örnek kurum verisi yüklendi (' + (r.session?.session_id || 'demo') + ')', 'ok');
+    await loadState();
+    render();
+  } catch (e) {
+    toast('Demo yüklenemedi: ' + e.message, 'bad');
+    if (btn) { btn.disabled = false; btn.textContent = 'Örnek kurum verisi yükle (10 sn demo)'; }
+  }
+}
 
 async function createSession() {
   const tier = state.settings.institution?.tier || 'tier2';
@@ -359,6 +375,7 @@ function viewDurum() {
       </div>
       <div class="actions">
         ${done === 0 ? '<button class="primary" data-action="newSession">Kurulumu başlat</button>' : ''}
+        ${isAdmin() ? '<button class="ghost-btn" data-action="seedDemo">Örnek kurum verisi yükle (10 sn demo)</button>' : ''}
         <a class="ghost" href="#kurum" style="padding:8px 14px">Kurum bilgileri</a>
         <a class="ghost" href="#baglantilar" style="padding:8px 14px">Sistem bağlantıları</a>
       </div>
@@ -553,7 +570,11 @@ function viewGenel() {
           })
           .join('')}
       </div>
-      <div class="actions">${session ? '<button class="ghost-btn" id="newSession">Yeni oturum</button>' : '<button class="primary" id="newSession">Oturum oluştur</button>'}</div>
+      <div class="actions">
+        ${session ? '<button class="ghost-btn" id="newSession">Yeni oturum</button>' : '<button class="primary" id="newSession">Oturum oluştur</button>'}
+        <button class="primary" data-action="seedDemo">Örnek kurum verisi yükle (10 sn demo)</button>
+        ${session ? `<a class="ghost" href="/api/sessions/${encodeURIComponent(session.session_id)}/report.pdf" target="_blank" rel="noopener" style="padding:8px 14px">PDF Yönetim Raporu ↗</a>` : ''}
+      </div>
     </div>
     <div class="card">
       <h2>Oturumlar</h2>
@@ -713,6 +734,12 @@ document.addEventListener('click', (e) => {
   if (b) {
     e.preventDefault();
     createSession();
+    return;
+  }
+  const d = e.target.closest('[data-action="seedDemo"]');
+  if (d) {
+    e.preventDefault();
+    seedDemoData(d);
   }
 });
 
@@ -2707,8 +2734,11 @@ function renderShell() {
     });
   }
 
+  const trialTag = state.tenant?.plan === 'trial' && Number.isFinite(state.tenant?.days_left)
+    ? ` · Deneme: ${state.tenant.days_left} gün`
+    : '';
   $('#sessionPill').textContent = state.user
-    ? `${state.user.name || state.user.username} · ${isAdmin() ? 'yönetici' : 'kullanıcı'} · ${sessionLabel()}`
+    ? `${state.user.name || state.user.username} · ${isAdmin() ? 'yönetici' : 'kullanıcı'}${trialTag} · ${sessionLabel()}`
     : 'giriş yok';
   $('#sessionPill').className = 'pill ' + (isAdmin() ? 'warn' : 'ok');
   $('#saveState').innerHTML = state.user

@@ -40,6 +40,7 @@ const DEFAULT_SETTINGS = {
     { id: 'itsm', type: 'itsm', label: 'ITSM (olay kaydı)', vendor: '', endpoint: '', auth_type: 'token', status: 'not_configured', last_test: null },
     { id: 'grc', type: 'grc', label: 'GRC (uyum)', vendor: '', endpoint: '', auth_type: 'token', status: 'not_configured', last_test: null },
     { id: 'cmdb', type: 'cmdb', label: 'CMDB (varlık)', vendor: '', endpoint: '', auth_type: 'token', status: 'not_configured', last_test: null },
+    { id: 'webhook', type: 'webhook', label: 'Uyarı Webhook (Teams / Slack)', vendor: '', endpoint: '', auth_type: 'none', status: 'not_configured', last_test: null },
   ],
   approvals: { two_person: true },
   session_hours: 8,
@@ -567,6 +568,71 @@ async function handleApi(req, env, urlPath, method) {
 
   if (normPath === '/api/health') return jsonRes(req, 200, { ok: true, version: BUNDLE.version, runtime: 'cloudflare-workers' });
 
+  // Herkese açık örnek Yönetim Kurulu PDF raporu önizlemesi (satış / demo)
+  if (normPath === '/api/public/sample-report.pdf' && method === 'GET') {
+    const now = new Date();
+    const detected = new Date(now.getTime() - 2.5 * 3600 * 1000).toISOString();
+    const rep = markSent(createReporting(detected), 'initial', {
+      at: new Date(now.getTime() - 1.5 * 3600 * 1000).toISOString(),
+      reference: 'BDDK-2026-0418',
+    });
+    const sampleSession = {
+      session_id: 'ob-ornek-2026',
+      mode: 'app',
+      tier: 'tier2',
+      regulator: 'BDDK',
+      current_phase: 'C6',
+      created_at: new Date(now.getTime() - 14 * 86400 * 1000).toISOString(),
+      phases: {
+        C1: { status: 'completed', gate: 'pass' },
+        C2: { status: 'completed', gate: 'pass' },
+        C3: { status: 'completed', gate: 'pass' },
+        C4: { status: 'completed', gate: 'pass' },
+        C5: { status: 'completed', gate: 'pass' },
+        C6: { status: 'blocked', gate: 'fail' },
+      },
+    };
+    const samplePdf = buildManagementReport({
+      session: sampleSession,
+      institution: { name: 'Ornek Katilim & Odeme A.S. (Demo)', tier: 'tier2', regulator: 'BDDK', jurisdiction: 'TR' },
+      incidents: [
+        {
+          incident_id: 'INC-2026-001',
+          title: 'FAST Odeme Ag Gecidi Yuksek Gecikme',
+          severity: 'high',
+          status: 'open',
+          detected_at: detected,
+          reporting: rep,
+        },
+      ],
+      approvals: [
+        { id: 'APR-001', action: 'C4 senaryo testi onayi', status: 'approved', requested_by: 'ciso@ornek.com', decided_by: 'uyum@ornek.com' },
+        { id: 'APR-002', action: 'C6 canliya gecis onayi', status: 'pending', requested_by: 'ciso@ornek.com' },
+      ],
+      coverage: { total: 28, covered: 24, partial: 4, missing: 0, ratio: 0.86 },
+      artifacts: [
+        { name: 'institution-profile.json', size: 248 },
+        { name: 'business-service-catalogue.json', size: 1120 },
+        { name: 'impact-tolerances.json', size: 840 },
+        { name: 'resource-mapping.json', size: 1640 },
+        { name: 'scenarios.json', size: 1920 },
+        { name: 'self-assessment.json', size: 1480 },
+        { name: 'coverage-matrix.json', size: 960 },
+        { name: 'incidents.json', size: 1290 },
+      ],
+      generatedAt: now,
+      version: BUNDLE.version,
+    });
+    return new Response(samplePdf, {
+      status: 200,
+      headers: withSecurityHeaders(req, {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'inline; filename="KontratBank-DORA-Ornek-Yonetim-Raporu.pdf"',
+        'Cache-Control': 'public, max-age=3600',
+      }),
+    });
+  }
+
   if (normPath === '/api/auth/status' && method === 'GET') {
     const count = (await env.DB.prepare('SELECT COUNT(*) as c FROM users').first())?.c ?? 0;
     if (count === 0) await ensureBootstrapToken(env);
@@ -611,7 +677,13 @@ async function handleApi(req, env, urlPath, method) {
     }
     const tid = 'tnt-' + crypto.randomBytes(6).toString('hex');
     const now = new Date().toISOString();
-    await env.DB.prepare('INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)').bind(tid, company, now).run();
+    const trialEnds = new Date(Date.now() + 30 * 86400000).toISOString();
+    try {
+      await env.DB.prepare('INSERT INTO tenants (id, name, plan, trial_ends_at, max_users, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(tid, company, 'trial', trialEnds, 10, now).run();
+    } catch {
+      await env.DB.prepare('INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)').bind(tid, company, now).run();
+    }
     const { salt, hash } = await hashPassword(body.password);
     const u = {
       id: 'usr-' + crypto.randomBytes(8).toString('hex'),
@@ -812,7 +884,119 @@ async function handleApi(req, env, urlPath, method) {
   const hours = Number((await loadSettings(env, tid)).session_hours) || 8;
 
   if (normPath === '/api/auth/me' && method === 'GET') {
-    return jsonRes(req, 200, { user: me.user, exp: me.exp, session_hours: hours });
+    let tenant = null;
+    try {
+      const trow = await env.DB.prepare('SELECT id, name, plan, trial_ends_at, max_users, created_at FROM tenants WHERE id = ?').bind(tid).first();
+      if (trow) {
+        const endMs = trow.trial_ends_at ? Date.parse(trow.trial_ends_at) : (Date.parse(trow.created_at) + 30 * 86400000);
+        const daysLeft = Number.isFinite(endMs) ? Math.max(0, Math.ceil((endMs - Date.now()) / 86400000)) : 30;
+        tenant = { id: trow.id, name: trow.name, plan: trow.plan || 'trial', trial_ends_at: trow.trial_ends_at || null, max_users: trow.max_users || 10, days_left: daysLeft };
+      }
+    } catch {
+      /* eski şema uyumu */
+    }
+    return jsonRes(req, 200, { user: me.user, tenant, exp: me.exp, session_hours: hours });
+  }
+
+  // Tek tıkla örnek kurum demo verisi yükle (yalnızca kendi izole kiracısına)
+  if (normPath === '/api/demo/seed' && method === 'POST') {
+    if (me.user.role !== 'admin') return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    const nowIso = new Date().toISOString();
+    const sid = `ob-demo-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex')}`;
+    const s = await loadSettings(env, tid);
+    const instName = s.institution?.name || 'Örnek Katılım & Ödeme A.Ş.';
+    s.institution = {
+      name: instName,
+      tier: s.institution?.tier || 'tier2',
+      regulator: s.institution?.regulator || 'BDDK',
+      jurisdiction: s.institution?.jurisdiction || 'TR',
+      licenses: s.institution?.licenses?.length ? s.institution.licenses : ['ödeme', 'e-para', 'dijital bankacılık'],
+    };
+    s.active_session = sid;
+    const demoSession = {
+      session_id: sid,
+      mode: 'app',
+      tier: s.institution.tier,
+      regulator: s.institution.regulator,
+      created_at: nowIso,
+      current_phase: 'C6',
+      phases: {
+        C1: { status: 'completed', gate: 'pass', at: nowIso },
+        C2: { status: 'completed', gate: 'pass', at: nowIso },
+        C3: { status: 'completed', gate: 'pass', at: nowIso },
+        C4: { status: 'completed', gate: 'pass', at: nowIso },
+        C5: { status: 'completed', gate: 'pass', at: nowIso },
+        C6: { status: 'blocked', gate: 'fail', at: nowIso },
+      },
+      license: { mode: 'trial', expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+    };
+    await saveSettings(env, tid, s);
+    await saveSession(env, tid, demoSession);
+    await setArtifact(env, tid, sid, 'institution-profile.json', { institution: instName, tier: s.institution.tier, determined_at: nowIso });
+    await setArtifact(env, tid, sid, 'jurisdiction.json', { jurisdiction: s.institution.jurisdiction, regulator: s.institution.regulator });
+    await setArtifact(env, tid, sid, 'business-service-catalogue.json', {
+      services: [
+        { id: 'SVC-001', name: 'FAST & EFT Ödeme Altyapısı', owner: 'Ödeme Sistemleri Direktörlüğü', critical: true, assets: ['AST-001', 'AST-002'] },
+        { id: 'SVC-002', name: 'Kartlı Ödeme & POS Switch', owner: 'Kart Operasyonları', critical: true, assets: ['AST-002', 'AST-003'] },
+        { id: 'SVC-003', name: 'Mobil & İnternet Bankacılığı', owner: 'Dijital Kanallar', critical: true, assets: ['AST-004'] },
+        { id: 'SVC-004', name: 'Çekirdek Bankacılık (Ledger)', owner: 'Temel Bankacılık BT', critical: true, assets: ['AST-001', 'AST-005'] },
+      ],
+    });
+    await setArtifact(env, tid, sid, 'impact-tolerances.json', {
+      tolerances: [
+        { service: 'SVC-001', mtd_hours: 2, rto_hours: 1, rpo_hours: 0 },
+        { service: 'SVC-002', mtd_hours: 2, rto_hours: 1, rpo_hours: 0 },
+        { service: 'SVC-003', mtd_hours: 4, rto_hours: 2, rpo_hours: 0.25 },
+        { service: 'SVC-004', mtd_hours: 2, rto_hours: 1, rpo_hours: 0 },
+      ],
+    });
+    await setArtifact(env, tid, sid, 'inventory.json', {
+      items: [
+        { id: 'AST-001', name: 'Core Ledger Kümesi', criticality: 'kritik', vendor: 'İç Ekip / PostgreSQL HA' },
+        { id: 'AST-002', name: 'FAST / TCMB Ödeme Ağ Geçidi', criticality: 'kritik', vendor: 'FinPay Gateway A.Ş.' },
+        { id: 'AST-003', name: 'HSM & Kart Switch', criticality: 'kritik', vendor: 'Thales / BKM' },
+        { id: 'AST-004', name: 'API Gateway & WAF', criticality: 'kritik', vendor: 'Cloudflare' },
+        { id: 'AST-005', name: 'SIEM & SOC Korelasyon', criticality: 'önemli', vendor: 'Elastic / Wazuh' },
+      ],
+    });
+    await setArtifact(env, tid, sid, 'scenarios.json', {
+      scenarios: [
+        { id: 'SCN-001', title: 'Birincil Veri Merkezi Enerji & Ağ Kesintisi', service: 'SVC-001', status: 'passed', tested_at: nowIso, rto_actual_hours: 0.7 },
+        { id: 'SCN-002', title: 'Ödeme Ağ Geçidi DDoS & Rate-Limit Baskısı', service: 'SVC-002', status: 'passed', tested_at: nowIso, rto_actual_hours: 0.4 },
+        { id: 'SCN-003', title: 'Kritik ICT Üçüncü Taraf API Kesintisi', service: 'SVC-003', status: 'passed', tested_at: nowIso, rto_actual_hours: 1.2 },
+      ],
+    });
+    await setArtifact(env, tid, sid, 'coverage-matrix.json', { total: 28, covered: 24, partial: 4, missing: 0, ratio: 0.86, updated_at: nowIso });
+    await setArtifact(env, tid, sid, 'self-assessment.json', { score: 86, status: 'ready_for_c6', completed_at: nowIso, reviewer: me.user.username });
+    const detectedAt = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+    const reporting = markSent(createReporting(detectedAt), 'initial', {
+      at: new Date(Date.now() - 1 * 3600 * 1000).toISOString(),
+      reference: 'BDDK-DEMO-2026-01',
+    });
+    await setArtifact(env, tid, sid, 'incidents.json', {
+      incidents: [
+        {
+          incident_id: 'INC-2026-001',
+          title: 'FAST Ödeme Ağ Geçidi Yüksek Gecikme (Örnek Olay)',
+          severity: 'high',
+          status: 'open',
+          service: 'SVC-001',
+          detected_at: detectedAt,
+          reporting,
+          updated_at: nowIso,
+        },
+      ],
+      updated_at: nowIso,
+    });
+    await setArtifact(env, tid, sid, 'approvals.json', {
+      approvals: [
+        { id: 'APR-DEMO-01', action: 'C4 senaryo testi onayı', status: 'approved', requested_by: me.user.username, decided_by: 'uyum-denetim', at: nowIso },
+        { id: 'APR-DEMO-02', action: 'C6 canlıya geçiş (iki kişili onay)', status: 'pending', requested_by: me.user.username, at: nowIso },
+      ],
+    });
+    await setArtifact(env, tid, sid, 'go-live.json', { shadow_days: 14, semi_auto_days: 14, mos_dashboard: true, regwatch_agent: true, annual_review_date: `${new Date().getFullYear() + 1}-01-15`, decided_at: nowIso });
+    await addAudit(env, tid, me.user.username, 'demo_seed', sid);
+    return jsonRes(req, 201, { ok: true, session: demoSession });
   }
 
   if (normPath === '/api/auth/refresh' && method === 'POST') {
@@ -1215,7 +1399,18 @@ async function handleApi(req, env, urlPath, method) {
         const tok = (await loadSecrets(env, tid))[id];
         const headers = { 'User-Agent': 'dora-ai-package/' + BUNDLE.version };
         if (tok && item.auth_type === 'token') headers.Authorization = 'Bearer ' + tok;
-        const r = await fetch(u.toString(), { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        let r;
+        if (item.type === 'webhook') {
+          headers['Content-Type'] = 'application/json';
+          const payload = {
+            title: 'KontratBank DORA AI — Test Uyarısı',
+            summary: 'DORA 4 saatlik olay bildirimi webhook bağlantısı doğrulandı.',
+            text: `✅ *KontratBank DORA AI* webhook testi başarılı (${s.institution?.name || tid}) — ${new Date().toISOString()}`,
+          };
+          r = await fetch(u.toString(), { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        } else {
+          r = await fetch(u.toString(), { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        }
         const ok = r.status >= 200 && r.status < 500;
         item.last_test = { at: new Date().toISOString(), ok, detail: `uç yanıt verdi: HTTP ${r.status}` };
         item.status = ok ? 'verified' : 'error';

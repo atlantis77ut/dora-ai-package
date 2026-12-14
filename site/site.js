@@ -44,7 +44,13 @@
     'hero.h1c': 'framework.',
     'hero.lead': '28 obligation articles mapped to 24 processes and 36 controls. Every control has an evidence specification, every phase has a release gate. If a criterion fails, the tool stops — “box-ticking” is blocked technically.',
     'hero.cta1': 'Create free account (30 days)',
+    'hero.pdf': 'Sample Board Report (PDF)',
     'hero.cta2': 'Sign in',
+    'quiz.h2': '2-Minute DORA & BDDK Readiness Score',
+    'quiz.sub': 'No signup required. Answer 8 questions to see your readiness score and top compliance gaps instantly.',
+    'quiz.start': 'Select answers above',
+    'quiz.cta1': 'Open 30-day workspace →',
+    'quiz.cta2': 'Sample PDF Report',
     's.dora': 'DORA articles',
     's.proc': 'Processes',
     's.ctrl': 'Controls',
@@ -115,6 +121,87 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     syncThemeBtn();
+    if (typeof renderQuiz === 'function') renderQuiz();
+  }
+
+  // ── 2 Dakikalık DORA & BDDK Hazırlık Testi ────────────────────────
+  const QUIZ_ITEMS = [
+    { id: 'svc', tr: 'Kritik iş hizmetleri ve kesinti toleransları (MTD/RTO) yazılı ve onaylı mı?', en: 'Are critical business services and impact tolerances (MTD/RTO) formally approved?', gapTr: 'C1–C2 Hizmet & Tolerans Haritası', gapEn: 'C1–C2 Service & Tolerance Map' },
+    { id: 'inc', tr: 'Büyük olaylarda 4 saatlik ilk bildirim akışı ve sorumlusu tanımlı mı?', en: 'Is the 4-hour initial incident reporting workflow and owner defined?', gapTr: '4 Saat Olay Bildirim Akışı', gapEn: '4-Hour Incident Reporting' },
+    { id: 'roi', tr: 'Kritik ICT tedarikçileri ve alt yüklenicileri tek kayıt defterinde (RoI) izleniyor mu?', en: 'Are critical ICT third-party providers tracked in a Register of Information (RoI)?', gapTr: 'ICT Üçüncü Taraf Kayıt Defteri (RoI)', gapEn: 'ICT Register of Information (RoI)' },
+    { id: 'tst', tr: 'Yıllık senaryo ve felaket kurtarma testleri kanıtlanabilir kayıtlarla yapılıyor mu?', en: 'Are annual resilience scenario tests run with verifiable records?', gapTr: 'C4 Senaryo & Dayanıklılık Testleri', gapEn: 'C4 Scenario & Resilience Tests' },
+    { id: 'evd', tr: 'Denetim kanıtları değiştirilemez (hash zinciri / imzalı) formatta saklanıyor mu?', en: 'Is audit evidence sealed in a tamper-evident (hash-chained / signed) format?', gapTr: 'Ed25519 İmzalı Kanıt Zinciri', gapEn: 'Ed25519 Signed Evidence Chain' },
+    { id: 'fou', tr: 'Kritik onaylarda iki kişili onay (four-eyes) ve 3. savunma hattı ayrımı uygulanıyor mu?', en: 'Are two-person approvals (four-eyes) and 3rd-line audit separation enforced?', gapTr: 'İki Kişili Onay & 3. Savunma Hattı', gapEn: 'Four-Eyes & 3rd-Line Separation' },
+    { id: 'bdd', tr: 'DORA maddeleri ile BDDK BGYS / KVKK kontrolleri çapraz eşleştirilmiş mi?', en: 'Are DORA articles cross-mapped to local regulator (BDDK / KVKK) controls?', gapTr: 'DORA ↔ BDDK Çapraz Eşleştirme', gapEn: 'DORA ↔ Regulator Cross-Walk' },
+    { id: 'agt', tr: 'AI ajanları veya otomasyonların yetki sınırları ve insan onayı kapıları tanımlı mı?', en: 'Are AI agent authority limits and human-in-the-loop gates defined?', gapTr: 'Ajan Yetki & İnsan Onayı Kapıları', gapEn: 'Agent Authority & Human Gates' },
+  ];
+  const quizAnswers = {};
+  const quizList = document.getElementById('quizList');
+
+  function updateQuizScore() {
+    if (!quizList) return;
+    const isEn = root.lang === 'en';
+    const answered = Object.keys(quizAnswers).length;
+    const raw = Object.values(quizAnswers).reduce((a, b) => a + b, 0);
+    const score = Math.round((raw / (QUIZ_ITEMS.length * 2)) * 100);
+    const scoreEl = document.getElementById('quizScore');
+    const tierEl = document.getElementById('quizTier');
+    const gapsEl = document.getElementById('quizGaps');
+    if (scoreEl) scoreEl.textContent = `${score} / 100`;
+    if (tierEl) {
+      if (answered === 0) {
+        tierEl.textContent = isEn ? 'Select answers above' : 'Soruları işaretleyin';
+      } else if (score < 45) {
+        tierEl.textContent = isEn ? 'High Gap — Urgent Action' : 'Yüksek Açık — Acil Öncelik';
+      } else if (score < 80) {
+        tierEl.textContent = isEn ? 'In Progress — Partial Readiness' : 'Gelişmekte — Kısmi Hazırlık';
+      } else {
+        tierEl.textContent = isEn ? 'Audit-Ready Trajectory' : 'Denetime Yakın Seviye';
+      }
+    }
+    if (gapsEl) {
+      const gaps = QUIZ_ITEMS.filter((q) => quizAnswers[q.id] !== undefined && quizAnswers[q.id] < 2)
+        .slice(0, 3)
+        .map((q) => (isEn ? q.gapEn : q.gapTr));
+      if (gaps.length) {
+        gapsEl.textContent = (isEn ? 'Priority gaps: ' : 'Öncelikli eksikler: ') + gaps.join(' · ');
+      } else if (answered === QUIZ_ITEMS.length) {
+        gapsEl.textContent = isEn ? 'Strong baseline — verify with Ed25519 evidence exports.' : 'Güçlü temel — Ed25519 kanıt paketleriyle denetime sabitleyebilirsiniz.';
+      } else {
+        gapsEl.textContent = '';
+      }
+    }
+  }
+
+  function renderQuiz() {
+    if (!quizList) return;
+    const isEn = root.lang === 'en';
+    const labels = isEn ? [['Yes', 2, 'on-ok'], ['Partial', 1, 'on-warn'], ['No', 0, 'on']] : [['Evet', 2, 'on-ok'], ['Kısmen', 1, 'on-warn'], ['Hayır', 0, 'on']];
+    quizList.innerHTML = '';
+    for (const q of QUIZ_ITEMS) {
+      const row = document.createElement('div');
+      row.className = 'quiz-row';
+      const txt = document.createElement('div');
+      txt.className = 'quiz-q';
+      txt.textContent = isEn ? q.en : q.tr;
+      const opts = document.createElement('div');
+      opts.className = 'quiz-opts';
+      for (const [lbl, val, cls] of labels) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'q-btn' + (quizAnswers[q.id] === val ? ' ' + cls : '');
+        b.textContent = lbl;
+        b.addEventListener('click', () => {
+          quizAnswers[q.id] = val;
+          renderQuiz();
+        });
+        opts.appendChild(b);
+      }
+      row.appendChild(txt);
+      row.appendChild(opts);
+      quizList.appendChild(row);
+    }
+    updateQuizScore();
   }
 
   const urlLang = new URLSearchParams(location.search).get('lang');

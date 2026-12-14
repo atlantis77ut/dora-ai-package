@@ -2,6 +2,9 @@
 CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  plan TEXT NOT NULL DEFAULT 'trial',
+  trial_ends_at TEXT,
+  max_users INTEGER NOT NULL DEFAULT 10,
   created_at TEXT NOT NULL
 );
 
