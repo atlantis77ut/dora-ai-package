@@ -196,9 +196,47 @@ nav.desktop-nav a.active {
   background: var(--card-hover);
   border-color: var(--border-strong);
 }
+.icon-btn:focus { outline: none; }
+.icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .icon-btn svg { width: 17px; height: 17px; display: block; }
 html[data-theme="dark"] .icon-moon { display: none; }
 html[data-theme="light"] .icon-sun { display: none; }
+
+/* ── Dil Değiştirici (Fonbankası TR | EN pill stili) ───────────────── */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+}
+
+.lang-opt {
+  height: 26px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+.lang-opt:hover { color: var(--ink); }
+.lang-opt:focus { outline: none; }
+.lang-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lang-opt.active {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
 
 /* ── Main Content ──────────────────────────────────────────────────── */
 main.container {
@@ -644,7 +682,7 @@ nav.cmc-bottom-nav {
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .container,
   header.site .inner {
     padding-left: 14px;
@@ -652,7 +690,6 @@ nav.cmc-bottom-nav {
   }
 
   .hdr-btn.hide-xs { display: none; }
-  .hdr-btn { padding: 0 10px; font-size: 0.76rem; }
   .phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .board, .doc-card, .cta-band { padding: 16px; }
   .cta-row .btn { flex: 1 1 auto; }

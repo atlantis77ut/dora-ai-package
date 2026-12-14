@@ -19,17 +19,17 @@
     </a>
 
     <nav class="desktop-nav" aria-label="Ana menü">
-      <a href="/">Genel Bakış</a>
-      <a href="/#nedir">Nedir</a>
-      <a href="/#nasil">6 Faz</a>
-      <a href="/#kanit">Kanıt</a>
-      <a href="/#fiyat">Lisans</a>
-      <a href="/kvkk" class="active">KVKK</a>
+      <a href="/" data-i18n="nav.overview">Genel Bakış</a>
+      <a href="/#nedir" data-i18n="nav.what">Nedir</a>
+      <a href="/#nasil" data-i18n="nav.phases">6 Faz</a>
+      <a href="/#kanit" data-i18n="nav.evidence">Kanıt</a>
+      <a href="/#fiyat" data-i18n="nav.license">Lisans</a>
+      <a href="/kvkk" class="active" data-i18n="nav.kvkk">KVKK</a>
     </nav>
 
     <div class="header-actions">
-      <a class="hdr-btn hide-xs" href="/app/#giris">Giriş</a>
-      <a class="hdr-btn primary" href="/app/#kayit">Ücretsiz Dene</a>
+      <a class="hdr-btn hide-xs" href="/app/#giris" data-i18n="hdr.login">Giriş</a>
+      <a class="hdr-btn primary hide-xs" href="/app/#kayit" data-i18n="hdr.trial">Ücretsiz Dene</a>
       <button type="button" class="icon-btn" id="themeToggle" aria-label="Açık temaya geç">
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4"></circle>
@@ -39,14 +39,18 @@
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </svg>
       </button>
+      <div class="lang-switch" role="group" aria-label="Dil seçimi">
+        <button type="button" class="lang-opt active" data-lang="tr" aria-pressed="true">TR</button>
+        <button type="button" class="lang-opt" data-lang="en" aria-pressed="false">EN</button>
+      </div>
     </div>
   </div>
 </header>
 
 <main class="container" style="max-width:860px">
   <div class="doc-card">
-    <h1>KVKK Aydınlatma Metni ve Gizlilik Politikası</h1>
-    <p>Son güncelleme: Aralık 2026 · Alan adı: <strong>kontratbank.com</strong></p>
+    <h1 data-i18n="kvkk.h1">KVKK Aydınlatma Metni ve Gizlilik Politikası</h1>
+    <p><span data-i18n="kvkk.updated">Son güncelleme: Aralık 2026 · Alan adı:</span> <strong>kontratbank.com</strong></p>
 
     <h2>1. Veri Sorumlusu</h2>
     <p>6698 sayılı Kişisel Verilerin Korunması Kanunu (“KVKK”) kapsamında, <strong>kontratbank.com</strong> üzerinden sunulan DORA AI uyum platformu faaliyetleri çerçevesinde kişisel verileriniz aşağıda açıklanan amaçlar ve hukuki sebeplerle işlenmektedir. İletişim: <a href="mailto:iletisim@ustauretim.com">iletisim@ustauretim.com</a>.</p>
@@ -76,11 +80,11 @@
 
 <footer class="site-footer">
   <div class="container row">
-    <div>© 2026 KontratBank / ustauretim · AGPL-3.0 (çekirdek)</div>
+    <div data-i18n="foot.copy">© 2026 KontratBank / ustauretim · AGPL-3.0 (çekirdek)</div>
     <div>
-      <a href="/">Ana sayfa</a> ·
-      <a href="/app/#kayit">Ücretsiz dene</a> ·
-      <a href="/app/#giris">Giriş</a>
+      <a href="/" data-i18n="foot.home">Ana sayfa</a> ·
+      <a href="/app/#kayit" data-i18n="foot.trial">Ücretsiz dene</a> ·
+      <a href="/app/#giris" data-i18n="foot.login">Giriş</a>
     </div>
   </div>
 </footer>
@@ -90,7 +94,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
     </svg>
-    <span>Özet</span>
+    <span data-i18n="mob.overview">Özet</span>
   </a>
   <a href="/#nasil">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -99,14 +103,14 @@
       <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
       <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
     </svg>
-    <span>6 Faz</span>
+    <span data-i18n="mob.phases">6 Faz</span>
   </a>
   <a href="/kvkk" class="active">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
       <path d="m9 12 2 2 4-4"></path>
     </svg>
-    <span>KVKK</span>
+    <span data-i18n="mob.kvkk">KVKK</span>
   </a>
   <a href="/app/#giris">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -114,7 +118,7 @@
       <polyline points="10 17 15 12 10 7"></polyline>
       <line x1="15" y1="12" x2="3" y2="12"></line>
     </svg>
-    <span>Giriş</span>
+    <span data-i18n="mob.login">Giriş</span>
   </a>
   <a href="/app/#kayit" class="accent-tab">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -123,7 +127,7 @@
       <line x1="20" y1="8" x2="20" y2="14"></line>
       <line x1="23" y1="11" x2="17" y2="11"></line>
     </svg>
-    <span>Ücretsiz</span>
+    <span data-i18n="mob.trial">Ücretsiz</span>
   </a>
 </nav>
 
