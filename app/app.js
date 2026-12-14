@@ -2832,6 +2832,124 @@ async function bindSozlesme() {
   });
 }
 
+/* ── Faz 3: Dış Denetçi Odası & Sektör Bazlı TLPT Senaryo Kütüphanesi ── */
+
+function viewDenetim() {
+  return `
+    ${isAdmin() ? `
+    <div class="card">
+      <h2>Zaman Sınırlı Dış Denetçi Odası (3. Savunma Hattı)</h2>
+      <p class="sub">Dış denetçiye şifre vermeden 7 günlük salt-okunur kanıt odası ve PDF rapor paylaşım bağlantısı oluşturun. İstediğiniz an tek tıkla iptal edebilirsiniz.</p>
+      <div class="grid k3">
+        <div><label class="sub">Denetim etiketi</label><input id="audLabel" placeholder="Örn. 2026 Q4 BDDK Bağımsız Denetim"></div>
+        <div><label class="sub">Geçerlilik süresi (gün)</label><input id="audDays" type="number" min="1" max="30" value="7"></div>
+        <div style="display:flex;align-items:flex-end"><button class="primary" id="audCreate" style="width:100%">Denetçi Bağlantısı Oluştur</button></div>
+      </div>
+      <div id="audCreated" style="margin-top:12px"></div>
+      <div style="overflow-x:auto;margin-top:14px">
+        <table>
+          <thead><tr><th>ID</th><th>Etiket</th><th>Oturum</th><th>Geçerlilik</th><th>Durum</th><th></th></tr></thead>
+          <tbody id="audList"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+    </div>` : ''}
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <h2>Sektör Bazlı TLPT &amp; Dayanıklılık Senaryo Kütüphanesi</h2>
+          <p class="sub">DORA Madde 25–27 uyumlu hazır tatbikat senaryolarını tek tıkla aktif oturumunuza aktarın.</p>
+        </div>
+        <select id="tlptSector" style="width:auto;min-width:190px">
+          <option value="">Tüm sektörler</option>
+          <option value="Bankacılık">Bankacılık</option>
+          <option value="Ödeme & E-Para">Ödeme &amp; E-Para</option>
+          <option value="Sigorta & Emeklilik">Sigorta &amp; Emeklilik</option>
+          <option value="Bulut & Üçüncü Taraf">Bulut &amp; Üçüncü Taraf</option>
+        </select>
+      </div>
+      <div style="overflow-x:auto;margin-top:12px">
+        <table>
+          <thead><tr><th>Kod</th><th>Sektör</th><th>Senaryo</th><th>Saldırı / Kesinti Vektörü</th><th>Hedef RTO</th><th></th></tr></thead>
+          <tbody id="tlptBody"><tr><td colspan="6" class="sub">Yükleniyor…</td></tr></tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+async function bindDenetim() {
+  async function loadLinks() {
+    if (!isAdmin() || !$('#audList')) return;
+    try {
+      const r = await api('/api/auditor-links');
+      const list = r.links || [];
+      $('#audList').innerHTML = list.length
+        ? list.map((x) => {
+            const expired = Date.parse(x.expires_at) < Date.now();
+            const st = x.revoked ? '<span class="pill bad">iptal</span>' : expired ? '<span class="pill warn">süresi doldu</span>' : '<span class="pill ok">aktif</span>';
+            return `<tr><td class="mono">${esc(x.id)}</td><td><b>${esc(x.label)}</b></td><td class="mono">${esc(x.session_id)}</td>
+              <td>${new Date(x.expires_at).toLocaleString('tr-TR')}</td><td>${st}</td>
+              <td>${!x.revoked ? `<button class="danger aud-rev" data-id="${esc(x.id)}" style="padding:4px 8px;font-size:11.5px">İptal et</button>` : ''}</td></tr>`;
+          }).join('')
+        : '<tr><td colspan="6" class="sub">Henüz paylaşım bağlantısı oluşturulmadı.</td></tr>';
+      document.querySelectorAll('.aud-rev').forEach((b) =>
+        b.addEventListener('click', async () => {
+          try {
+            await api('/api/auditor-links/' + encodeURIComponent(b.dataset.id), { method: 'DELETE' });
+            toast('Bağlantı iptal edildi', 'ok');
+            loadLinks();
+          } catch (e) { toast(e.message, 'bad'); }
+        }),
+      );
+    } catch (e) { $('#audList').innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`; }
+  }
+  await loadLinks();
+
+  $('#audCreate')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/auditor-links', {
+        method: 'POST',
+        body: JSON.stringify({ label: $('#audLabel').value || 'Dış Denetçi Erişimi', days: Number($('#audDays').value) || 7 }),
+      });
+      $('#audCreated').innerHTML = `<div class="int" style="margin:0">
+        <b>Paylaşım Bağlantısı Hazır (yalnızca bir kez gösterilir):</b>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <input id="audUrlOut" readonly value="${esc(r.url)}" style="flex:1;min-width:220px">
+          <a class="ghost" href="${esc(r.url)}" target="_blank" rel="noopener" style="padding:8px 12px">Önizle ↗</a>
+        </div>
+      </div>`;
+      toast('Denetçi odası bağlantısı oluşturuldu', 'ok');
+      loadLinks();
+    } catch (e) { toast(e.message, 'bad'); }
+  });
+
+  let tlpt = [];
+  function drawTlpt(sec = '') {
+    const list = sec ? tlpt.filter((x) => x.sector === sec) : tlpt;
+    $('#tlptBody').innerHTML = list.map((x) => `<tr>
+      <td class="mono">${esc(x.id)}</td>
+      <td><span class="pill">${esc(x.sector)}</span></td>
+      <td><b>${esc(x.title)}</b><div class="sub">${esc(x.ref)} · ${esc(x.criteria)}</div></td>
+      <td>${esc(x.vector)}</td>
+      <td class="mono">${esc(x.target_rto)}</td>
+      <td><button class="ghost-btn tlpt-imp" data-id="${esc(x.id)}" style="padding:5px 10px;font-size:12px">Oturuma Ekle</button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="sub">Kayıt yok.</td></tr>';
+    document.querySelectorAll('.tlpt-imp').forEach((b) =>
+      b.addEventListener('click', async () => {
+        try {
+          const r = await api('/api/tlpt-library/import', { method: 'POST', body: JSON.stringify({ template_id: b.dataset.id }) });
+          toast(`Senaryo oturuma eklendi (toplam ${r.count})`, 'ok');
+        } catch (e) { toast(e.message, 'bad'); }
+      }),
+    );
+  }
+  try {
+    const r = await api('/api/tlpt-library');
+    tlpt = r.scenarios || [];
+    drawTlpt();
+  } catch (e) { $('#tlptBody').innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`; }
+  $('#tlptSector')?.addEventListener('change', (e) => drawTlpt(e.target.value));
+}
+
 /* ── router ───────────────────────────────────────────── */
 
 const ROUTES = {
@@ -2841,6 +2959,7 @@ const ROUTES = {
   roi: { title: 'Üçüncü Taraf (RoI)', sub: 'DORA ICT tedarikçi kayıt defteri ve CSV dışa aktarımı', render: viewRoi, bind: bindRoi, roles: ['user', 'admin', 'auditor'] },
   sozlesme: { title: 'Sözleşme Analizi', sub: 'DORA Madde 30 zorunlu hüküm ve boşluk tarayıcısı', render: viewSozlesme, bind: bindSozlesme, roles: ['user', 'admin', 'auditor'] },
   uyum: { title: 'BDDK & KVKK Matrisi', sub: 'DORA ↔ BDDK BSEBY ↔ KVKK ↔ TCMB eşleştirmesi', render: viewUyum, bind: bindUyum, roles: ['user', 'admin', 'auditor'] },
+  denetim: { title: 'Denetim & TLPT', sub: 'Dış denetçi odası ve sektör bazlı TLPT senaryo kütüphanesi', render: viewDenetim, bind: bindDenetim, roles: ['user', 'admin', 'auditor'] },
   kurum: { title: 'Kurum bilgileri', sub: 'Temel bilgiler', render: viewKurum, bind: bindKurum, roles: ['user', 'admin'] },
   parola: { title: 'Parolamı değiştir', sub: 'Hesap güvenliği', render: viewParola, bind: bindParola, roles: ['user', 'admin'] },
   guvenlik: { title: 'Güvenlik', sub: 'İki adımlı doğrulama', render: viewGuvenlik, bind: bindGuvenlik, roles: ['user', 'admin'] },
@@ -2868,6 +2987,7 @@ function navItems() {
         ['roi', 'Üçüncü Taraf (RoI)'],
         ['sozlesme', 'Sözleşme Analizi'],
         ['uyum', 'BDDK & KVKK'],
+        ['denetim', 'Denetim & TLPT'],
         ['entegrasyonlar', 'Entegrasyonlar'],
         ['envanter', 'Envanter'],
         ['ajanlar', 'Ajanlar'],
@@ -2882,6 +3002,7 @@ function navItems() {
         ['roi', 'Üçüncü Taraf (RoI)'],
         ['sozlesme', 'Sözleşme Analizi'],
         ['uyum', 'BDDK & KVKK'],
+        ['denetim', 'Denetim & TLPT'],
         ['ara', 'Ara'],
         ['kurulum', 'Kurulum'],
         ['kurum', 'Kurum bilgileri'],

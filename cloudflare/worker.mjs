@@ -25,6 +25,19 @@ const RESET_TTL_MS = 30 * 60 * 1000;
 const EVIDENCE_FORMAT = 'dora-evidence-v1';
 const LICENSE_PREFIX = 'DORA-LIC-v1';
 
+const TLPT_LIBRARY = [
+  { id: 'TLPT-BNK-01', sector: 'Bankacılık', title: 'FAST / EFT Çekirdek Ödeme Anahtarı Kesintisi', ref: 'DORA m.26 · BSEBY m.19', vector: 'Birincil veri merkezi ağ izolasyonu', target_rto: '1 saat', criteria: 'İkincil merkeze otomatik geçiş ve sıfır veri kaybı (RPO=0)' },
+  { id: 'TLPT-BNK-02', sector: 'Bankacılık', title: 'SWIFT / Muhabir Banka Mesajlaşma Ele Geçirme Simülasyonu', ref: 'DORA m.26 · TIBER-EU', vector: 'Yetkili operatör kimlik avı + anormal ödeme talimatı', target_rto: '2 saat', criteria: 'İki kişili onay (four-eyes) engeli ve 4 saat içinde SOME/BDDK ilk bildirimi' },
+  { id: 'TLPT-BNK-03', sector: 'Bankacılık', title: 'HSM Kümesi Erişilemezlik ve Anahtar Yedeklilik Testi', ref: 'DORA m.25 · BSEBY m.16', vector: 'Birincil HSM donanım arızası', target_rto: '30 dk', criteria: 'Yedek HSM kümesine kesintisiz devir ve işlem bütünlüğü doğrulaması' },
+  { id: 'TLPT-PAY-01', sector: 'Ödeme & E-Para', title: 'POS / Sanal POS Ağ Geçidine Hacimsel DDoS Saldırısı', ref: 'DORA m.25 · TCMB Ödeme Yön.', vector: 'L7 API flood + botnet kaynaklı ödeme denemeleri', target_rto: '15 dk', criteria: 'WAF/Rate-limit otomatik soğurma ve %99.5 meşru işlem sürekliliği' },
+  { id: 'TLPT-PAY-02', sector: 'Ödeme & E-Para', title: 'BKM / Kart Şeması Bağlantı Kopması ve Kuyruk Yönetimi', ref: 'DORA m.11 · DORA m.25', vector: 'Dış ağ geçidi zaman aşımı (%100 paket kaybı)', target_rto: '1 saat', criteria: 'Çift kayıt (double-charge) oluşmadan kontrollü kuyruklama ve mutabakat' },
+  { id: 'TLPT-PAY-03', sector: 'Ödeme & E-Para', title: 'API Anahtarı Sızıntısı ve Yetkisiz Cüzdan Transferi', ref: 'DORA m.17 · KVKK m.12', vector: 'Üye işyeri API sırrı sızıntısı', target_rto: '30 dk', criteria: 'Anomali tespiti, anında anahtar iptali ve 4 saat / 72 saat bildirim akışı' },
+  { id: 'TLPT-INS-01', sector: 'Sigorta & Emeklilik', title: 'Poliçe & Hasar Portalında Fidye Yazılımı (Ransomware) Tatbikatı', ref: 'DORA m.12 · SEDDK BGYS', vector: 'Dosya sunucusu şifreleme girişimi', target_rto: '4 saat', criteria: 'Değiştirilemez (immutable) yedekten temiz kurulum ve izole kurtarma' },
+  { id: 'TLPT-INS-02', sector: 'Sigorta & Emeklilik', title: 'Acente & Broker Portalı Kimlik Doldurma (Credential Stuffing)', ref: 'DORA m.9 · KVKK m.12', vector: 'Otomatik parola deneme saldırısı', target_rto: '15 dk', criteria: 'TOTP 2FA ve hız sınırlama ile yetkisiz erişimin %100 engellenmesi' },
+  { id: 'TLPT-CLD-01', sector: 'Bulut & Üçüncü Taraf', title: 'Kritik Bulut Sağlayıcı Bölge Kesintisi ve Çıkış Planı Tatbikatı', ref: 'DORA m.28 · DORA m.30', vector: 'Tek bölge (region) tam kesintisi', target_rto: '2 saat', criteria: 'Alternatif bölgeye veya kurum içi yedeğe geçiş süresinin MTD altında kalması' },
+  { id: 'TLPT-CLD-02', sector: 'Bulut & Üçüncü Taraf', title: 'Kritik SaaS / Alt Yüklenici Tedarik Zinciri Zafiyeti', ref: 'DORA m.29 · DORA m.30(3)', vector: 'Üçüncü taraf SDK/API güvenlik açığı bildirimi', target_rto: '4 saat', criteria: 'RoI kayıt defterinden etkilenen servislerin <30 dk tespiti ve izolasyonu' },
+];
+
 const CROSSWALK_ROWS = [
   { dora: 'Madde 5–6', pillar: 'Yönetişim & Kurul Sorumluluğu', bddk: 'BSEBY m.4–7 (Üst Yönetim ve Bilgi Güvenliği Komitesi)', kvkk: 'KVKK m.12 (Veri Sorumlusu Yükümlülüğü)', todeb: 'TCMB Ödeme Yön. m.11 (İç Kontrol)', status: 'Kapsanıyor' },
   { dora: 'Madde 7–10', pillar: 'BT Risk Yönetimi & Varlık Envanteri', bddk: 'BSEBY m.8–14 (BT Risk Yönetimi ve Envanter)', kvkk: 'KVKK m.12/1 (Teknik ve İdari Tedbirler)', todeb: 'TCMB Ödeme Yön. m.12 (Bilgi Sistemleri)', status: 'Kapsanıyor' },
@@ -675,6 +688,51 @@ async function handleApi(req, env, urlPath, method) {
     });
   }
 
+  // Herkese açık Zaman Sınırlı Dış Denetçi Odası (token hash doğrulamalı, salt-okunur)
+  if ((normPath === '/api/public/auditor-room' || normPath === '/api/public/auditor-room/report') && method === 'GET') {
+    const rawTok = String(new URL(req.url).searchParams.get('token') ?? '').trim();
+    if (!rawTok || rawTok.length < 16 || rawTok.length > 128) {
+      return jsonRes(req, 401, { ok: false, error: 'geçersiz denetçi bağlantısı' });
+    }
+    const thash = sha256Hex(rawTok);
+    const link = await kvGet(env.DB, `auditor_link:${thash}`, null);
+    if (!link || link.revoked || Number(link.exp) < Date.now()) {
+      return jsonRes(req, 401, { ok: false, error: 'denetçi bağlantısı geçersiz, iptal edilmiş veya süresi dolmuş' });
+    }
+    const atid = link.tenant_id;
+    const asid = link.session_id;
+    const session = await getSession(env, atid, asid);
+    if (!session) return jsonRes(req, 404, { ok: false, error: 'denetim oturumu bulunamadı' });
+    const settings = await loadSettings(env, atid);
+    const incidents = (await getArtifact(env, atid, asid, 'incidents.json', { incidents: [] }))?.incidents ?? [];
+    const approvals = (await getArtifact(env, atid, asid, 'approvals.json', { approvals: [] }))?.approvals ?? [];
+    const coverage = await getArtifact(env, atid, asid, 'coverage-matrix.json', null);
+    const artifacts = await listArtifacts(env, atid, asid);
+    const roi = await kvGet(env.DB, kvKey(atid, 'roi_vendors'), []);
+    if (normPath === '/api/public/auditor-room/report') {
+      const pdf = buildManagementReport({ session, institution: settings.institution ?? {}, incidents, approvals, coverage, artifacts, generatedAt: new Date(), version: BUNDLE.version });
+      return new Response(pdf, {
+        status: 200,
+        headers: withSecurityHeaders(req, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="dora-denetim-${asid}.pdf"`, 'Cache-Control': 'no-store' }),
+      });
+    }
+    const kp = await evidenceKeyPair(env, atid);
+    const fingerprint = 'sha256:' + sha256Hex(Buffer.from(kp.pub, 'utf8')).slice(0, 16);
+    return jsonRes(req, 200, {
+      ok: true,
+      label: link.label,
+      expires_at: new Date(link.exp).toISOString(),
+      institution: settings.institution ?? {},
+      session: publicSession(session),
+      coverage,
+      roi_count: Array.isArray(roi) ? roi.length : 0,
+      incidents_count: incidents.length,
+      approvals_count: approvals.length,
+      evidence_key_fingerprint: fingerprint,
+      artifacts,
+    });
+  }
+
   if (normPath === '/api/auth/status' && method === 'GET') {
     const count = (await env.DB.prepare('SELECT COUNT(*) as c FROM users').first())?.c ?? 0;
     if (count === 0) await ensureBootstrapToken(env);
@@ -1134,6 +1192,76 @@ async function handleApi(req, env, urlPath, method) {
   if (normPath === '/api/contracts/history' && method === 'GET') {
     const history = await kvGet(env.DB, kvKey(tid, 'contract_analyses'), []);
     return jsonRes(req, 200, { ok: true, history: Array.isArray(history) ? history : [] });
+  }
+
+  // ── Sektör Bazlı TLPT & Dayanıklılık Senaryo Kütüphanesi ───────────────
+  if (normPath === '/api/tlpt-library' && method === 'GET') {
+    return jsonRes(req, 200, { ok: true, scenarios: TLPT_LIBRARY });
+  }
+  if (normPath === '/api/tlpt-library/import' && method === 'POST') {
+    if (me.user.role === 'auditor') return jsonRes(req, 403, { ok: false, error: 'denetçi salt-okunur roldedir' });
+    const body = await readJsonBody(req);
+    const tpl = TLPT_LIBRARY.find((x) => x.id === String(body.template_id ?? ''));
+    if (!tpl) return jsonRes(req, 404, { ok: false, error: 'TLPT şablonu bulunamadı' });
+    const s = await loadSettings(env, tid);
+    const sid = String(body.session_id || s.active_session || '');
+    if (!sid || !(await getSession(env, tid, sid))) return jsonRes(req, 400, { ok: false, error: 'aktif oturum yok' });
+    const cur = await getArtifact(env, tid, sid, 'scenarios.json', { scenarios: [] });
+    const list = Array.isArray(cur?.scenarios) ? cur.scenarios : [];
+    if (!list.some((x) => x.id === tpl.id)) {
+      list.push({ id: tpl.id, title: tpl.title, sector: tpl.sector, ref: tpl.ref, vector: tpl.vector, target_rto: tpl.target_rto, criteria: tpl.criteria, status: 'planned', added_at: new Date().toISOString() });
+      await setArtifact(env, tid, sid, 'scenarios.json', { scenarios: list });
+      await addAudit(env, tid, me.user.username, 'tlpt_import', `${sid}/${tpl.id}`);
+    }
+    return jsonRes(req, 200, { ok: true, count: list.length, scenario: tpl });
+  }
+
+  // ── Zaman Sınırlı Dış Denetçi Odası Bağlantıları (Admin) ───────────────
+  if (normPath === '/api/auditor-links' && method === 'GET') {
+    if (me.user.role !== 'admin') return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    const list = await kvGet(env.DB, kvKey(tid, 'auditor_links_index'), []);
+    return jsonRes(req, 200, { ok: true, links: Array.isArray(list) ? list : [] });
+  }
+  if (normPath === '/api/auditor-links' && method === 'POST') {
+    if (me.user.role !== 'admin') return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    const body = await readJsonBody(req);
+    const s = await loadSettings(env, tid);
+    const sid = String(body.session_id || s.active_session || '');
+    if (!sid || !(await getSession(env, tid, sid))) {
+      return jsonRes(req, 400, { ok: false, error: 'geçerli bir aktif oturum gerekli (önce oturum veya demo oluşturun)' });
+    }
+    const days = Math.max(1, Math.min(30, Number(body.days) || 7));
+    const label = String(body.label ?? 'Dış Denetçi Erişimi').trim().slice(0, 100);
+    const rawTok = crypto.randomBytes(24).toString('base64url');
+    const thash = sha256Hex(rawTok);
+    const id = 'AUD-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const exp = Date.now() + days * 86400 * 1000;
+    const rec = { id, tenant_id: tid, session_id: sid, label, created_by: me.user.username, created_at: new Date().toISOString(), exp, revoked: false };
+    await kvSet(env.DB, `auditor_link:${thash}`, rec);
+    const idx = await kvGet(env.DB, kvKey(tid, 'auditor_links_index'), []);
+    const arr = Array.isArray(idx) ? idx : [];
+    arr.unshift({ id, thash, session_id: sid, label, created_by: me.user.username, created_at: rec.created_at, expires_at: new Date(exp).toISOString(), revoked: false });
+    await kvSet(env.DB, kvKey(tid, 'auditor_links_index'), arr.slice(0, 30));
+    await addAudit(env, tid, me.user.username, 'auditor_link_create', `${id} (${days}g)`);
+    const shareUrl = `${publicBaseUrl(req, env)}/denetci?token=${encodeURIComponent(rawTok)}`;
+    return jsonRes(req, 201, { ok: true, id, url: shareUrl, expires_at: new Date(exp).toISOString() });
+  }
+  const audDel = normPath.match(/^\/api\/auditor-links\/([A-Za-z0-9._-]+)$/);
+  if (audDel && method === 'DELETE') {
+    if (me.user.role !== 'admin') return jsonRes(req, 403, { ok: false, error: 'yönetici yetkisi gerekli' });
+    const idx = await kvGet(env.DB, kvKey(tid, 'auditor_links_index'), []);
+    const arr = Array.isArray(idx) ? idx : [];
+    const target = arr.find((x) => x.id === audDel[1]);
+    if (!target) return jsonRes(req, 404, { ok: false, error: 'bağlantı bulunamadı' });
+    target.revoked = true;
+    await kvSet(env.DB, kvKey(tid, 'auditor_links_index'), arr);
+    const full = await kvGet(env.DB, `auditor_link:${target.thash}`, null);
+    if (full) {
+      full.revoked = true;
+      await kvSet(env.DB, `auditor_link:${target.thash}`, full);
+    }
+    await addAudit(env, tid, me.user.username, 'auditor_link_revoke', target.id);
+    return jsonRes(req, 200, { ok: true });
   }
 
   if (normPath === '/api/auth/refresh' && method === 'POST') {
@@ -1868,6 +1996,11 @@ export default {
       if (urlPath === '/kvkk' || urlPath === '/kvkk/') {
         const kvkkReq = new Request(new URL('/site/kvkk.html', req.url), req);
         const assetRes = await env.ASSETS.fetch(kvkkReq);
+        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
+      }
+      if (urlPath === '/denetci' || urlPath === '/denetci/') {
+        const audReq = new Request(new URL('/site/denetci.html', req.url), req);
+        const assetRes = await env.ASSETS.fetch(audReq);
         return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
       }
       if (urlPath.startsWith('/api/')) {
