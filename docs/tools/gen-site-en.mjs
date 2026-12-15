@@ -76,6 +76,11 @@ function enSwitch(trPath, enPath) {
     '      </div>';
 }
 
+const IMG = {
+  tr: { url: ORIGIN + '/site/og-kontratbank-tr.png', alt: 'KontratBank DORA AI — DORA &amp; BDDK Uyum Platformu' },
+  en: { url: ORIGIN + '/site/og-kontratbank-en.png', alt: 'KontratBank DORA AI — DORA &amp; BDDK Compliance Platform' },
+};
+
 function setMeta(html, { title, desc, ogTitle, ogDesc, twTitle, twDesc, url, jsonld }) {
   let h = html;
   const sub = (re, to) => { if (!re.test(h)) throw new Error('meta bulunamadı: ' + re); h = h.replace(re, to); };
@@ -89,6 +94,10 @@ function setMeta(html, { title, desc, ogTitle, ogDesc, twTitle, twDesc, url, jso
   sub(/(<meta property="og:description" content=")[^"]*(")/, (a, p, q) => p + esc(ogDesc) + q);
   if (twTitle) sub(/(<meta name="twitter:title" content=")[^"]*(")/, (a, p, q) => p + esc(twTitle) + q);
   if (twDesc) sub(/(<meta name="twitter:description" content=")[^"]*(")/, (a, p, q) => p + esc(twDesc) + q);
+  sub(/(<meta property="og:image" content=")[^"]*(")/, (a, p, q) => p + IMG.en.url + q);
+  sub(/(<meta name="twitter:image" content=")[^"]*(")/, (a, p, q) => p + IMG.en.url + q);
+  sub(/(<meta property="og:image:alt" content=")[^"]*(")/, (a, p, q) => p + IMG.en.alt + q);
+  sub(/(<meta name="twitter:image:alt" content=")[^"]*(")/, (a, p, q) => p + IMG.en.alt + q);
   if (jsonld) h = h.replace(/(<script type="application\/ld\+json">\n)[\s\S]*?(\n<\/script>)/, (a, p, q) => p + JSON.stringify(jsonld) + q);
   return h;
 }
@@ -113,6 +122,7 @@ function setMeta(html, { title, desc, ogTitle, ogDesc, twTitle, twDesc, url, jso
   const ld = JSON.parse(h.match(/<script type="application\/ld\+json">\n([\s\S]*?)\n<\/script>/)[1]);
   ld.url = ORIGIN + '/en/';
   ld.inLanguage = 'en';
+  ld.image = IMG.en.url;
   ld.description = 'DORA (Digital Operational Resilience Act) and BDDK compliance, incident reporting, third-party risk and evidence management platform for financial institutions.';
   ld.offers.description = '30-day free institutional trial workspace';
   ld.publisher.url = ORIGIN + '/en/';
@@ -194,6 +204,7 @@ function renderGuide(page, lang) {
         headline: c.h1,
         description: c.desc,
         inLanguage: lang,
+        image: IMG[lang].url,
         datePublished: UPDATED,
         dateModified: UPDATED,
         mainEntityOfPage: url,
@@ -239,11 +250,16 @@ ${hreflangBlock(trPath, enPath)}
 <meta property="og:title" content="${esc(c.title)}">
 <meta property="og:description" content="${esc(c.desc)}">
 <meta property="og:type" content="article">
-<meta property="og:image" content="${ORIGIN}/site/og-image.png">
+<meta property="og:image" content="${IMG[lang].url}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="${IMG[lang].alt}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(c.title)}">
 <meta name="twitter:description" content="${esc(c.desc)}">
-<meta name="twitter:image" content="${ORIGIN}/site/og-image.png">
+<meta name="twitter:image" content="${IMG[lang].url}">
+<meta name="twitter:image:alt" content="${IMG[lang].alt}">
 <script type="application/ld+json">
 ${JSON.stringify(ld)}
 </script>
