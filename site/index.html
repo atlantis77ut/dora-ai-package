@@ -7,6 +7,10 @@
 <meta name="description" content="Bankalar ve ödeme kuruluşları için çalıştırılabilir DORA ve BDDK uyum çerçevesi: 28 madde, 24 süreç, 36 kontrol, imzalı kanıt zinciri. 30 gün ücretsiz.">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="https://kontratbank.com/">
+<link rel="alternate" hreflang="tr" href="https://kontratbank.com/">
+<link rel="alternate" hreflang="en" href="https://kontratbank.com/en/">
+<link rel="alternate" hreflang="x-default" href="https://kontratbank.com/">
+<meta property="og:locale:alternate" content="en_US">
 <meta property="og:site_name" content="KontratBank DORA AI">
 <meta property="og:locale" content="tr_TR">
 <meta property="og:url" content="https://kontratbank.com/">
@@ -19,7 +23,7 @@
 <meta name="twitter:description" content="Finansal kuruluşlar için 28 DORA maddesi, 24 süreç, 36 kontrol ve Ed25519 kanıt zinciri. 30 gün ücretsiz deneyin.">
 <meta name="twitter:image" content="https://kontratbank.com/site/og-image.png">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"KontratBank DORA AI","applicationCategory":"BusinessApplication","operatingSystem":"Web","url":"https://kontratbank.com/","inLanguage":["tr","en"],"description":"Finansal kuruluşlar için DORA (Digital Operational Resilience Act) ve BDDK uyum, olay bildirimi, üçüncü taraf risk ve kanıt yönetimi platformu.","offers":{"@type":"Offer","price":"0","priceCurrency":"TRY","description":"30 gün ücretsiz kurum içi deneme çalışma alanı"},"publisher":{"@type":"Organization","name":"KontratBank / ustauretim","url":"https://kontratbank.com/","sameAs":["https://github.com/atlantis77ut/dora-ai-package"]}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"KontratBank DORA AI","applicationCategory":"BusinessApplication","operatingSystem":"Web","url":"https://kontratbank.com/","inLanguage":"tr","description":"Finansal kuruluşlar için DORA (Digital Operational Resilience Act) ve BDDK uyum, olay bildirimi, üçüncü taraf risk ve kanıt yönetimi platformu.","offers":{"@type":"Offer","price":"0","priceCurrency":"TRY","description":"30 gün ücretsiz kurum içi deneme çalışma alanı"},"publisher":{"@type":"Organization","name":"KontratBank / ustauretim","url":"https://kontratbank.com/","sameAs":["https://github.com/atlantis77ut/dora-ai-package"]}}
 </script>
 <link rel="icon" type="image/svg+xml" href="/site/favicon.svg">
 <meta name="theme-color" content="#0b1020">
@@ -39,6 +43,7 @@
       <a href="#nedir" data-i18n="nav.what">Nedir</a>
       <a href="#nasil" data-i18n="nav.phases">6 Faz</a>
       <a href="#kanit" data-i18n="nav.evidence">Kanıt</a>
+      <a href="#rehber" data-i18n="nav.guides">Rehberler</a>
       <a href="#fiyat" data-i18n="nav.license">Lisans</a>
       <a href="/kvkk" data-i18n="nav.kvkk">KVKK</a>
     </nav>
@@ -56,8 +61,8 @@
         </svg>
       </button>
       <div class="lang-switch" role="group" aria-label="Dil seçimi">
-        <button type="button" class="lang-opt active" data-lang="tr" aria-pressed="true">TR</button>
-        <button type="button" class="lang-opt" data-lang="en" aria-pressed="false">EN</button>
+        <a class="lang-opt active" href="/" hreflang="tr" lang="tr" aria-current="true">TR</a>
+        <a class="lang-opt" href="/en/" hreflang="en" lang="en">EN</a>
       </div>
     </div>
   </div>
@@ -162,6 +167,25 @@ Kanıt paketi hazır: evidence-out/ob-2026-xxxxx-evidence.zip
           <a class="btn primary" href="/app/#kayit" data-i18n="quiz.cta1">30 günlük çalışma alanını aç →</a>
           <a class="btn" href="/api/public/sample-report.pdf" target="_blank" rel="noopener" data-i18n="quiz.cta2">Örnek PDF Rapor</a>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="rehber">
+    <h2 data-i18n="guides.h2">DORA ve BDDK Rehberleri</h2>
+    <p class="sub" data-i18n="guides.sub">Resmi metne dayalı kısa özetler; hukuki görüş değildir.</p>
+    <div class="grid3">
+      <div class="card">
+        <h3><a href="/dora-olay-bildirimi" data-i18n="guides.1t">DORA büyük ICT olay bildirimi</a></h3>
+        <p data-i18n="guides.1p">Üç rapor ve süreleri: 4 saat, 72 saat, bir ay.</p>
+      </div>
+      <div class="card">
+        <h3><a href="/dora-bilgi-kaydi-ucuncu-taraf" data-i18n="guides.2t">Bilgi kaydı ve üçüncü taraf riski</a></h3>
+        <p data-i18n="guides.2p">DORA madde 28-30: kayıt, yıllık raporlama ve sözleşme unsurları.</p>
+      </div>
+      <div class="card">
+        <h3><a href="/dora-ve-bddk-uyum" data-i18n="guides.3t">Türkiye’deki kurumlar için DORA ve BDDK</a></h3>
+        <p data-i18n="guides.3p">DORA tabanı ile yerel kurallar birleşir: en katı olan kazanır.</p>
       </div>
     </div>
   </section>

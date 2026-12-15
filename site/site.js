@@ -111,6 +111,15 @@
     'kvkk.l4_4': 'Bot Protection: Cloudflare Turnstile is used on the registration form to prevent abuse.',
     'kvkk.h2_5': '5. Your Rights (KVKK Art. 11)',
     'kvkk.p5': 'To request access, correction, or deletion of your personal data, please contact iletisim@ustauretim.com.',
+    'nav.guides': 'Guides',
+    'guides.h2': 'DORA and BDDK guides',
+    'guides.sub': 'Short summaries based on the official texts; not legal advice.',
+    'guides.1t': 'DORA major ICT incident reporting',
+    'guides.1p': 'The three reports and their time limits: 4 hours, 72 hours, one month.',
+    'guides.2t': 'Register of information and third-party risk',
+    'guides.2p': 'DORA Articles 28–30: the register, yearly reporting and key contract provisions.',
+    'guides.3t': 'DORA and BDDK for institutions in Türkiye',
+    'guides.3p': 'How the DORA baseline and local rules are combined: the stricter rule wins.',
   };
 
   // İlk yüklemede Türkçe varsayılan metinleri sakla
@@ -227,14 +236,20 @@
   const savedLang = (() => {
     try { return localStorage.getItem('kb_lang'); } catch { return null; }
   })();
-  applyLang(urlLang || savedLang || 'tr');
-
-  for (const b of langBtns) {
-    b.addEventListener('click', () => {
-      const next = b.dataset.lang === 'en' ? 'en' : 'tr';
-      try { localStorage.setItem('kb_lang', next); } catch {}
-      applyLang(next);
-    });
+  if (langBtns.length) {
+    // Eski düğmeli anahtar (yalnız /denetci): metni JS ile değiştirir.
+    applyLang(urlLang || savedLang || 'tr');
+    for (const b of langBtns) {
+      b.addEventListener('click', () => {
+        const next = b.dataset.lang === 'en' ? 'en' : 'tr';
+        try { localStorage.setItem('kb_lang', next); } catch {}
+        applyLang(next);
+      });
+    }
+  } else {
+    // Gerçek bağlantılı dil anahtarı: dil sayfanın kendi <html lang> değeridir,
+    // metin sunucudan hazır gelir (TR: /, EN: /en/).
+    applyLang(root.lang === 'en' ? 'en' : 'tr');
   }
 
   // ── Aktif bölüm vurgusu (üst + mobil alt menü) ────────────────────

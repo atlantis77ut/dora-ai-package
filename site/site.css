@@ -213,6 +213,7 @@ html[data-theme="light"] .icon-sun { display: none; }
   cursor: pointer;
   transition: background 0.14s, color 0.14s;
 }
+a.lang-opt { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .lang-opt:hover { color: var(--ink); }
 .lang-opt:focus { outline: none; }
 .lang-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
