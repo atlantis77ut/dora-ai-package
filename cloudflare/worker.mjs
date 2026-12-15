@@ -208,6 +208,19 @@ function redirectRes(req, location, cookies = []) {
   return new Response(null, { status: 302, headers: h });
 }
 
+// Herkese açık sayfalar: kamusal adres → varlık katmanındaki temiz yol.
+const SITE_PAGES = { '/': '/site/', '/kvkk': '/site/kvkk', '/denetci': '/site/denetci' };
+// Yinelenen adresler → kalıcı yönlendirme (tek kanonik adres).
+const SITE_LEGACY_PATHS = {
+  '/site': '/', '/site/': '/', '/site/index.html': '/',
+  '/kvkk/': '/kvkk', '/site/kvkk': '/kvkk', '/site/kvkk.html': '/kvkk',
+  '/denetci/': '/denetci', '/site/denetci': '/denetci', '/site/denetci.html': '/denetci',
+};
+
+function permRedirect(req, location) {
+  return new Response(null, { status: 301, headers: withSecurityHeaders(req, { Location: location, 'Cache-Control': 'public, max-age=3600' }) });
+}
+
 function sessionCookie(req, token, maxAge = 8 * 3600) {
   return `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
 }
@@ -1996,19 +2009,24 @@ export default {
         const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${base}/kvkk</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n</urlset>\n`;
         return new Response(xml, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
       }
-      if (urlPath === '/') {
-        const landingReq = new Request(new URL('/site/index.html', req.url), req);
-        const assetRes = await env.ASSETS.fetch(landingReq);
-        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
+      // SEO: tek ana bilgisayar adı (www → çıplak alan adı, 301) ve tek adres
+      // (/site/… kopyaları 301 ile temiz adrese). Yalnızca GET/HEAD: gövdeli
+      // isteklerin yöntemi yönlendirmede kaybolmasın.
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const baseHost = new URL(publicBaseUrl(req, env)).hostname;
+        if (url.hostname === 'www.' + baseHost) {
+          return permRedirect(req, publicBaseUrl(req, env) + url.pathname + url.search);
+        }
+        const clean = SITE_LEGACY_PATHS[urlPath];
+        if (clean) return permRedirect(req, clean + url.search);
+        if (urlPath === '/favicon.ico') return permRedirect(req, '/site/favicon.svg');
       }
-      if (urlPath === '/kvkk' || urlPath === '/kvkk/') {
-        const kvkkReq = new Request(new URL('/site/kvkk.html', req.url), req);
-        const assetRes = await env.ASSETS.fetch(kvkkReq);
-        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
-      }
-      if (urlPath === '/denetci' || urlPath === '/denetci/') {
-        const audReq = new Request(new URL('/site/denetci.html', req.url), req);
-        const assetRes = await env.ASSETS.fetch(audReq);
+      // Sayfalar 200 ile kendi adreslerinde sunulur. Varlık katmanı '.html' ve
+      // 'index.html' yollarını 307 ile temiz yola yönlendirir; o yüzden doğrudan
+      // temiz yol istenir (yoksa '/' → '/site/' 307'si olurdu).
+      const sitePage = SITE_PAGES[urlPath];
+      if (sitePage) {
+        const assetRes = await env.ASSETS.fetch(new Request(new URL(sitePage, req.url), req));
         return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
       }
       if (urlPath.startsWith('/api/')) {
@@ -2022,6 +2040,14 @@ export default {
         }
       }
       const assetRes = await env.ASSETS.fetch(req);
+      if (assetRes.status === 404 && (req.method === 'GET' || req.method === 'HEAD')
+          && String(req.headers.get('accept') ?? '').includes('text/html')) {
+        // Gövdesiz 404 yerine gerçek 404 durumlu, noindex'li bir sayfa.
+        const nf = await env.ASSETS.fetch(new Request(new URL('/site/404', req.url), { headers: req.headers }));
+        const h404 = withSecurityHeaders(req, nf.headers);
+        h404.set('Cache-Control', 'no-store');
+        return new Response(nf.body, { status: 404, headers: h404 });
+      }
       const h = withSecurityHeaders(req, assetRes.headers);
       return new Response(assetRes.body, { status: assetRes.status, headers: h });
     } catch (e) {
