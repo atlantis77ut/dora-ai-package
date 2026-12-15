@@ -160,14 +160,14 @@ function setMeta(html, { title, desc, ogTitle, ogDesc, twTitle, twDesc, url, jso
 const L = {
   tr: {
     lang: 'tr', locale: 'tr_TR', home: '/', homeLabel: 'Ana sayfa', guides: 'Rehberler', priv: 'KVKK', privPath: '/kvkk',
-    menu: 'Ana menü', login: 'Giriş', trial: 'Ücretsiz Dene', theme: 'Açık temaya geç', langLabel: 'Dil seçimi',
+    menu: 'Ana menü', skip: 'İçeriğe geç', login: 'Giriş', trial: 'Ücretsiz Dene', theme: 'Açık temaya geç', langLabel: 'Dil seçimi',
     footTrial: 'Ücretsiz dene', footPriv: 'KVKK & Gizlilik', copy: '© 2026 KontratBank / ustauretim · AGPL-3.0 (çekirdek)',
     updated: 'Son güncelleme', related: 'Diğer rehberler', cta: 'DORA hazırlığınızı 2 dakikada ölçün', ctaBtn: 'Ücretsiz hesap oluştur (30 gün)',
     ctaP: 'Hazırlık testi ana sayfada; hesap açmadan çözülür.', quiz: 'Hazırlık testine git',
   },
   en: {
     lang: 'en', locale: 'en_US', home: '/en/', homeLabel: 'Home', guides: 'Guides', priv: 'Privacy', privPath: '/en/privacy',
-    menu: 'Main menu', login: 'Sign in', trial: 'Start free trial', theme: 'Switch to light theme', langLabel: 'Language',
+    menu: 'Main menu', skip: 'Skip to content', login: 'Sign in', trial: 'Start free trial', theme: 'Switch to light theme', langLabel: 'Language',
     footTrial: 'Start free trial', footPriv: 'Privacy', copy: '© 2026 KontratBank / ustauretim · AGPL-3.0 (core)',
     updated: 'Last updated', related: 'More guides', cta: 'Measure your DORA readiness in 2 minutes', ctaBtn: 'Create free account (30 days)',
     ctaP: 'The readiness quiz is on the home page and needs no account.', quiz: 'Go to the readiness quiz',
@@ -268,6 +268,7 @@ ${JSON.stringify(ld)}
 <link rel="stylesheet" href="/site/site.css">
 </head>
 <body>
+<a class="skip-link" href="#main">${t.skip}</a>
 
 <header class="site">
   <div class="inner">
@@ -292,7 +293,7 @@ ${sw}      </div>
   </div>
 </header>
 
-<main class="container" style="max-width:860px">
+<main class="container" id="main" style="max-width:860px">
   <div class="doc-card">
     <p class="note"><a href="${t.home}">${t.homeLabel}</a> › <a href="${t.home}#rehber">${t.guides}</a></p>
     <h1>${esc(c.h1)}</h1>
