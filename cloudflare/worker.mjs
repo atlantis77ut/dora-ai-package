@@ -208,14 +208,50 @@ function redirectRes(req, location, cookies = []) {
   return new Response(null, { status: 302, headers: h });
 }
 
-// Herkese açık sayfalar: kamusal adres → varlık katmanındaki temiz yol.
-const SITE_PAGES = { '/': '/site/', '/kvkk': '/site/kvkk', '/denetci': '/site/denetci' };
+// Herkese açık sayfa çiftleri [TR adresi, EN adresi]. docs/tools/gen-site-en.mjs
+// içindeki PAIRS ile aynı olmalı. Sitemap ve hreflang bundan türetilir.
+const PAGE_PAIRS = [
+  ['/', '/en/'],
+  ['/kvkk', '/en/privacy'],
+  ['/dora-olay-bildirimi', '/en/dora-incident-reporting'],
+  ['/dora-bilgi-kaydi-ucuncu-taraf', '/en/dora-register-of-information'],
+  ['/dora-ve-bddk-uyum', '/en/dora-and-turkish-regulation'],
+];
+// Kamusal adres → varlık katmanındaki temiz yol ('/x' → '/site/x', '/' → '/site/').
+// /denetci tek dillidir ve sitemap'te yoktur (noindex).
+const SITE_PAGES = { '/denetci': '/site/denetci' };
 // Yinelenen adresler → kalıcı yönlendirme (tek kanonik adres).
 const SITE_LEGACY_PATHS = {
-  '/site': '/', '/site/': '/', '/site/index.html': '/',
-  '/kvkk/': '/kvkk', '/site/kvkk': '/kvkk', '/site/kvkk.html': '/kvkk',
+  '/site': '/', '/site/': '/', '/site/index.html': '/', '/site/en': '/en/', '/site/en/': '/en/', '/site/en/index.html': '/en/', '/en': '/en/',
   '/denetci/': '/denetci', '/site/denetci': '/denetci', '/site/denetci.html': '/denetci',
 };
+for (const p of PAGE_PAIRS.flat()) {
+  SITE_PAGES[p] = '/site' + p;
+  if (p === '/' || p === '/en/') continue;
+  SITE_LEGACY_PATHS[p + '/'] = p;
+  SITE_LEGACY_PATHS['/site' + p] = p;
+  SITE_LEGACY_PATHS['/site' + p + '.html'] = p;
+}
+// Eski '?lang=en' adresleri → gerçek İngilizce adres.
+const LANG_QUERY_PAIRS = Object.fromEntries(PAGE_PAIRS);
+
+function sitemapXml(base) {
+  const alt = (tr, en) =>
+    `    <xhtml:link rel="alternate" hreflang="tr" href="${base}${tr}"/>\n` +
+    `    <xhtml:link rel="alternate" hreflang="en" href="${base}${en}"/>\n` +
+    `    <xhtml:link rel="alternate" hreflang="x-default" href="${base}${tr}"/>\n`;
+  const entry = (loc, tr, en, freq, prio) =>
+    `  <url>\n    <loc>${base}${loc}</loc>\n    <changefreq>${freq}</changefreq>\n    <priority>${prio}</priority>\n${alt(tr, en)}  </url>\n`;
+  let out = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n';
+  for (const [tr, en] of PAGE_PAIRS) {
+    const home = tr === '/';
+    const legal = tr === '/kvkk';
+    const freq = home ? 'weekly' : 'monthly';
+    const prio = home ? '1.0' : legal ? '0.5' : '0.8';
+    out += entry(tr, tr, en, freq, prio) + entry(en, tr, en, freq, prio);
+  }
+  return out + '</urlset>\n';
+}
 
 function permRedirect(req, location) {
   return new Response(null, { status: 301, headers: withSecurityHeaders(req, { Location: location, 'Cache-Control': 'public, max-age=3600' }) });
@@ -2006,7 +2042,7 @@ export default {
       }
       if (urlPath === '/sitemap.xml') {
         const base = publicBaseUrl(req, env);
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${base}/kvkk</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n</urlset>\n`;
+        const xml = sitemapXml(base);
         return new Response(xml, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
       }
       // SEO: tek ana bilgisayar adı (www → çıplak alan adı, 301) ve tek adres
@@ -2019,6 +2055,9 @@ export default {
         }
         const clean = SITE_LEGACY_PATHS[urlPath];
         if (clean) return permRedirect(req, clean + url.search);
+        if (url.searchParams.get('lang') === 'en' && LANG_QUERY_PAIRS[urlPath]) {
+          return permRedirect(req, LANG_QUERY_PAIRS[urlPath]);
+        }
         if (urlPath === '/favicon.ico') return permRedirect(req, '/site/favicon.svg');
       }
       // Sayfalar 200 ile kendi adreslerinde sunulur. Varlık katmanı '.html' ve
