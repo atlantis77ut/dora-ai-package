@@ -112,6 +112,7 @@
     'kvkk.h2_5': '5. Your Rights (KVKK Art. 11)',
     'kvkk.p5': 'To request access, correction, or deletion of your personal data, please contact iletisim@ustauretim.com.',
     'nav.guides': 'Guides',
+    'a11y.skip': 'Skip to content',
     'guides.h2': 'DORA and BDDK guides',
     'guides.sub': 'Short summaries based on the official texts; not legal advice.',
     'guides.1t': 'DORA major ICT incident reporting',
