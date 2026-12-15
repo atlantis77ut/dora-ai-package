@@ -59,6 +59,7 @@ body {
 }
 
 a { color: var(--accent-2); text-decoration: none; }
+.note a, .lead a, .sub a, .card p a, .doc-card a { text-decoration: underline; text-underline-offset: 2px; }
 a:hover { text-decoration: underline; }
 .num { font-variant-numeric: tabular-nums; }
 
