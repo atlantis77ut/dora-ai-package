@@ -6,8 +6,8 @@ html[data-theme="dark"] {
   --card-hover: #1e2636;
   --ink: #e8edf5;
   --muted: #8f9bb0;
-  --faint: #647087;
-  --accent: #4c74ff;
+  --faint: #7b88a0;
+  --accent: #3a5fe6;
   --accent-2: #6f91ff;
   --accent-soft: rgba(76, 116, 255, 0.14);
   --grad-a: #7dd3fc;
@@ -31,7 +31,7 @@ html[data-theme="light"] {
   --card-hover: #e8eef6;
   --ink: #161d2b;
   --muted: #5c687e;
-  --faint: #8692a6;
+  --faint: #667288;
   --accent: #3861fb;
   --accent-2: #2b52e5;
   --accent-soft: rgba(56, 97, 251, 0.1);
