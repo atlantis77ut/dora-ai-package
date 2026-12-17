@@ -101,6 +101,13 @@ export const PAGES = [
           'Kritik ya da önemli işlevleri destekleyen hizmetlerde ayrıca, nicel ve nitel performans hedeflerini içeren tam hizmet seviyesi tanımları gibi ek unsurlar (30/3).',
         ] },
         { h: 'Yoğunlaşma riski (madde 29)', p: ['Madde 29, kuruluş düzeyinde ICT yoğunlaşma riskinin ön değerlendirmesini düzenler.'] },
+        { h: 'DORA sözleşme analizi için kontrol listesi', p: ['Her yanıtın yanına sözleşme maddesini veya ek numarasını yazın. Eksik bilgiler için bir sorumlu ve hedef tarih belirleyin. Bu örnek liste tek başına uyumu kanıtlamaz.'], ul: [
+          'Hizmet hangi işlevi destekliyor? İşlevin kritik veya önemli olup olmadığına ilişkin karar bilgi kaydıyla tutarlı mı?',
+          'Hizmetin sunulduğu ve verilerin işlendiği ülkeler hangileri? Yedeklerin saklandığı yer ve değişiklik bildirim süreci açık mı?',
+          'İki ayrı tedarikçi aynı bulut altyapısına mı bağlı? Ortak bir kesintide hangi hizmetler birlikte durur?',
+          'Bir olayda sağlayıcıya hangi kanaldan ulaşılır? Destek kapsamı ve varsa maliyetler hangi ekte yer alıyor?',
+          'Kritik veya önemli işlevlerde denetim hakkı nasıl kullanılacak? Sağlayıcı değişirse verileri kim, hangi formatta ve ne kadar sürede aktaracak?',
+        ] },
         { h: 'KontratBank DORA AI bunu nasıl ele alır?', ul: [
           'Paketin madde eşlemesinde madde 28 PRC-TPP-01, PRC-TPP-02 ve PRC-TPP-04 süreçlerine; madde 30 PRC-TPP-03 sürecine ve CTL-TPP-004 kontrolüne; madde 29 PRC-TPP-02 ve PRC-TPP-06 süreçlerine bağlıdır.',
           'Pakette bilgi kaydı (RoI) kayıt defteri ve CSV dışa aktarma ile madde 30 sözleşme boşluk analizörü bulunur.',
@@ -130,6 +137,13 @@ export const PAGES = [
           'For services supporting critical or important functions, additional elements such as full service level descriptions with precise quantitative and qualitative performance targets (30(3)).',
         ] },
         { h: 'Concentration risk (Article 29)', p: ['Article 29 covers the preliminary assessment of ICT concentration risk at entity level.'] },
+        { h: 'DORA contract review checklist', p: ['Record the clause or appendix number beside each answer. Assign an owner and a due date to each gap. This sample checklist alone cannot establish compliance.'], ul: [
+          'Which function does the service support? Does the register reflect the decision on whether that function is critical or important?',
+          'Where does the provider deliver the service and process data? Check backup locations and how the provider communicates changes.',
+          'Do two vendors rely on the same cloud infrastructure? Which services could fail together during an outage?',
+          'How do you reach the provider during an incident? Which appendix describes the assistance available and any costs?',
+          'For critical or important functions, how can you exercise audit rights? If you switch providers, who transfers the data, in what format and within what timeframe?',
+        ] },
         { h: 'How KontratBank DORA AI handles this', ul: [
           'In the package’s article mapping, Article 28 is tied to processes PRC-TPP-01, PRC-TPP-02 and PRC-TPP-04; Article 30 to process PRC-TPP-03 and control CTL-TPP-004; Article 29 to PRC-TPP-02 and PRC-TPP-06.',
           'The package includes a register-of-information (RoI) registry with CSV export and an Article 30 contract gap analyzer.',
