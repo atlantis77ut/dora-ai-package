@@ -220,10 +220,33 @@ function renderGuide(page, lang) {
       },
     ],
   };
-  const body = c.sections.map((s) => {
+  const scenarios = {
+    incident: {
+      tr: 'Ödeme hizmeti kesildiğinde ilk tespit saatini, etkilenen işlemleri ve hizmetin geri döndüğü zamanı ayrı kaydedin. Sağlayıcının olay kaydını kendi zaman çizelgenizle karşılaştırın.',
+      en: 'When a payment service fails, record the detection time, affected transactions and recovery time separately. Compare your timeline with the provider’s incident log.',
+      target: 'thirdparty',
+    },
+    thirdparty: {
+      tr: 'İki ayrı ödeme sağlayıcısının aynı bulut bölgesine bağlı olduğunu düşünün. Bölge devre dışı kaldığında yedek sağlayıcıya geçişi test edin. Testte kesintiyi kimin kaydedeceğini ve bildirim kararını kimin vereceğini belirleyin.',
+      en: 'Suppose both payment providers rely on the same cloud region. Test whether you can switch providers during a regional outage. Identify who logs the disruption and who decides whether to report it.',
+      target: 'incident',
+    },
+    turkey: {
+      tr: 'Türkiye’deki bir sağlayıcı bir AB bankasına hizmet veriyorsa önce sözleşmenin taraflarını ve hizmeti alan tüzel kişiyi belirleyin. Bankanın talep ettiği kanıtları, sağlayıcının kendi yükümlülüklerinden ayrı bir sütunda takip edin.',
+      en: 'When a Turkish provider serves an EU bank, identify the contracting parties and the legal entity using the service. Track evidence requested by the bank separately from the provider’s own obligations.',
+      target: 'thirdparty',
+    },
+  };
+  const example = scenarios[page.id];
+  const next = PAGES.find((p) => p.id === example?.target);
+  const body = c.sections.map((s, index) => {
     let out = `    <h2>${esc(s.h)}</h2>\n`;
     for (const p of s.p ?? []) out += `    <p>${esc(p)}</p>\n`;
     if (s.ul) out += '    <ul>\n' + s.ul.map((x) => `      <li>${esc(x)}</li>\n`).join('') + '    </ul>\n';
+    if (index === 0 && next) {
+      out += `    <h2>${lang === 'tr' ? 'Uygulama örneği' : 'Worked example'}</h2>\n`;
+      out += `    <p>${esc(example[lang])} <a href="${pathOf(next, lang)}">${esc(next[lang].h1)}</a></p>\n`;
+    }
     return out;
   }).join('');
   const sources = c.sourceKeys.map((k) => `      <li><a href="${SOURCES[k].url}" rel="noopener">${esc(SOURCES[k].label)}</a></li>\n`).join('');
