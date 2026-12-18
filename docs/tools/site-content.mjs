@@ -11,7 +11,7 @@
 //  - (AB) 2025/301 m.5: 4 saat / 24 saat / 72 saat / bir ay süreleri.
 //  - (AB) 2024/2956: bilgi kaydı standart şablonları (uygulama teknik standardı).
 
-export const UPDATED = '2026-12-15';
+export const UPDATED = '2026-12-18';
 
 export const SOURCES = {
   dora: { label: 'Regulation (EU) 2022/2554 (DORA)', url: 'https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32022R2554' },
@@ -22,6 +22,7 @@ export const SOURCES = {
 export const PAGES = [
   {
     id: 'incident',
+    published: '2026-12-15',
     tr: {
       slug: 'dora-olay-bildirimi',
       title: 'DORA Büyük ICT Olay Bildirimi: 4 Saat, 72 Saat, 1 Ay',
@@ -45,6 +46,7 @@ export const PAGES = [
           'Paketin madde eşlemesinde madde 19; PRC-INC-02, PRC-INC-03, PRC-INC-04 ve PRC-INC-05 süreçleri ile CTL-INC-003, -004, -005, -006 ve -008 kontrollerine bağlıdır.',
           'PRC-INC-02, ilk bildirim için 4 saatlik süreyi tanımlar; yerel mevzuat daha uzun süre öngörse de DORA tabanı gevşetilmez (depo karar kaydı DR-001).',
         ], p: ['Eşleme, kurumun öz değerlendirme çıktısını besler; hukuki güvence ya da yetkili makam onayı anlamına gelmez.'] },
+        { h: "Örnek olay zaman çizelgesi", p: ["Bir ödeme kesintisini inceleyen ekip, gözlem saatini karar saatinden ayrı tutabilir. Aşağıdaki saatler kurgusaldır ve yasal bildirim süresi göstermez."], ul: ["09.10 TSİ — İzleme sistemi ilk hatayı kaydetti. Kaynak kaydı OLY-17.","09.18 TSİ — Operasyon ekibi etkilenen kanalı doğruladı. İşlem sayısı henüz bilinmiyor.","09.40 TSİ — Olay yöneticisi sınıflandırma kararını ve gerekçesini ayrı bir kayda ekledi.","Devir sırasında son doğrulanan bilgiyi, açık soruyu ve yanıtı kimin takip edeceğini belirtin."] },
       ],
       note: 'Bu sayfa resmi metinlerin özetidir ve hukuki görüş değildir. Güncel metin ve olayın hangi ölçütlerle “büyük” sayılacağı için aşağıdaki resmi kaynaklara bakın.',
       sourcesH: 'Kaynaklar',
@@ -73,6 +75,7 @@ export const PAGES = [
           'In the package’s article mapping, Article 19 is tied to processes PRC-INC-02, PRC-INC-03, PRC-INC-04 and PRC-INC-05 and controls CTL-INC-003, -004, -005, -006 and -008.',
           'PRC-INC-02 defines the four-hour clock for the initial notification; even where local rules allow longer, the DORA baseline is not relaxed (decision record DR-001 in the repository).',
         ], p: ['The mapping feeds the institution’s self-assessment output; it is not a legal assurance or an authority’s approval.'] },
+        { h: "Example incident timeline", p: ["A payments team can record the first observation separately from the classification decision. These fictional times illustrate an internal log and do not represent reporting deadlines."], ul: ["09:10 TRT — Monitoring recorded the first error under event OLY-17.","09:18 TRT — Operations confirmed the affected payment channel. The transaction count was still unknown.","09:40 TRT — The incident manager recorded the classification decision and its rationale separately.","At handover, identify the latest confirmed fact, the open question and the person following it up."] },
       ],
       note: 'This page summarises the official texts and is not legal advice. For the current text and for the criteria that make an incident “major”, see the official sources below.',
       sourcesH: 'Sources',
@@ -81,6 +84,7 @@ export const PAGES = [
   },
   {
     id: 'thirdparty',
+    published: '2026-12-15',
     tr: {
       slug: 'dora-bilgi-kaydi-ucuncu-taraf',
       title: 'DORA Bilgi Kaydı (RoI) ve Üçüncü Taraf ICT Riski',
@@ -112,6 +116,7 @@ export const PAGES = [
           'Paketin madde eşlemesinde madde 28 PRC-TPP-01, PRC-TPP-02 ve PRC-TPP-04 süreçlerine; madde 30 PRC-TPP-03 sürecine ve CTL-TPP-004 kontrolüne; madde 29 PRC-TPP-02 ve PRC-TPP-06 süreçlerine bağlıdır.',
           'Pakette bilgi kaydı (RoI) kayıt defteri ve CSV dışa aktarma ile madde 30 sözleşme boşluk analizörü bulunur.',
         ], p: ['Bunlar kurumun kendi değerlendirmesini kolaylaştıran araçlardır; hukuki güvence vermez.'] },
+        { h: "DORA bilgi kaydı için örnek tutarlılık kontrolü", p: ["Kurgusal bir yedekleme hizmetinde sözleşme, envanter ve hizmet sahibi kayıtlarını karşılaştırın. Bu örnek iç kontrol amaçlıdır. Resmî şablonların yerini tutmaz."], ul: ["Sözleşme S-42 iki hizmeti kapsıyor. Envanterde yalnızca dosya yedekleme görünüyor.","Hizmet sahibi ikinci hizmetin arşiv saklama olduğunu doğruluyor. İmzalı ekin sürümünü ve yürürlük tarihini kontrol edin.","Arşiv hizmeti aktifse ilgili kaydı sözleşme ile ilişkilendirin. Farkın nasıl kapatıldığını ikinci bir kişiye doğrulatın."] },
       ],
       note: 'Bu sayfa resmi metinlerin özetidir ve hukuki görüş değildir. Sözleşme unsurlarının tam listesi için aşağıdaki resmi kaynaklara bakın.',
       sourcesH: 'Kaynaklar',
@@ -148,6 +153,7 @@ export const PAGES = [
           'In the package’s article mapping, Article 28 is tied to processes PRC-TPP-01, PRC-TPP-02 and PRC-TPP-04; Article 30 to process PRC-TPP-03 and control CTL-TPP-004; Article 29 to PRC-TPP-02 and PRC-TPP-06.',
           'The package includes a register-of-information (RoI) registry with CSV export and an Article 30 contract gap analyzer.',
         ], p: ['These are tools that support the institution’s own assessment; they do not provide legal assurance.'] },
+        { h: "Example DORA register of information reconciliation", p: ["For a fictional backup provider, compare the contract with the service inventory and the service owner’s records. This internal check does not replace the official templates."], ul: ["Contract S-42 covers two services. The inventory lists only file backup.","The service owner identifies archive retention as the second service. Check the version and effective date of the signed annex.","If archive retention is active, link its record to the contract. Ask a second reviewer to verify how the discrepancy was resolved."] },
       ],
       note: 'This page summarises the official texts and is not legal advice. For the full list of contractual elements, see the official sources below.',
       sourcesH: 'Sources',
@@ -156,6 +162,7 @@ export const PAGES = [
   },
   {
     id: 'turkey',
+    published: '2026-12-15',
     tr: {
       slug: 'dora-ve-bddk-uyum',
       title: 'DORA ve BDDK: Türkiye’deki Kurumlar İçin Uyum Çerçevesi',
@@ -177,6 +184,7 @@ export const PAGES = [
           'Yerel ek süreler SLA geçersiz kılma dosyasıyla tanımlanır; DORA süresinden uzun bir değer “gevşetme” sayılır ve ilgili kapıyı düşürür.',
           'AB’ye özgü kurumsal gözetim maddeleri (madde 31-44) için eşlemede doğrudan yerel muadil işaretlenmediğinden ilgili süreç ve rol pasif moda alınır.',
         ] },
+        { h: "DORA ve BDDK kontrol eşleştirme örneği", p: ["Bir banka, tedarikçi erişiminin gözden geçirilmesini iki ayrı kapsamda değerlendirirken aşağıdaki çalışma kaydını kullanabilir. Örnek, iki düzenlemenin eşdeğer olduğunu varsaymaz."], ul: ["Kontrol sorusu — Ayrılan tedarikçi çalışanının erişimi ne zaman kapatıldı?","Kanıt — Ayrılış bildirimi ile erişim kapatma kaydını aynı kullanıcı ve zaman dilimi üzerinden karşılaştırın.","Değerlendirme — Her kapsam için ilgili metni, kanıtın karşıladığı kısmı ve açık noktayı ayrı yazın. Eksik kanıt için sorumlu ve takip tarihi belirleyin."] },
       ],
       note: 'Bu sayfa hukuki görüş değildir. Yerel mevzuat atıfları ve süreler kurulumda kurumun hukuk ve uyum birimiyle teyit edilmelidir.',
       sourcesH: 'Kaynaklar',
@@ -203,6 +211,7 @@ export const PAGES = [
           'Additional local time limits are defined in an SLA override file; a value longer than the DORA limit counts as a relaxation and fails the relevant gate.',
           'For the EU-specific oversight articles (Articles 31–44), no direct local counterpart is marked in the mapping, so the related process and role run in passive mode.',
         ] },
+        { h: "Example of mapping a control across DORA and BDDK reviews", p: ["A bank reviewing vendor access can reuse the following working note while assessing each framework separately. The example assumes no equivalence between the two frameworks."], ul: ["Control question — When was access disabled for a departing vendor employee?","Evidence — Match the departure notice to the access revocation record using the same user identifier and time zone.","Review — For each framework, document the relevant provision, what the evidence demonstrates and what remains open. Assign an owner and review date for missing evidence."] },
       ],
       note: 'This page is not legal advice. Local-law references and time limits must be confirmed with the institution’s legal and compliance team during setup.',
       sourcesH: 'Sources',
