@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 ustauretim
 //
 // Cloudflare Workers + D1 + Static Assets sunucusuz uygulama katmanı.
@@ -2028,6 +2028,7 @@ export default {
         return jsonRes(req, 200, { ok: true, version: BUNDLE.version, runtime: 'cloudflare-workers' });
       }
       if (urlPath === '/robots.txt') {
+        const base = publicBaseUrl(req, env);
         const body = [
           'User-agent: *',
           'Allow: /',
@@ -2035,7 +2036,70 @@ export default {
           'Disallow: /app/',
           'Disallow: /api/',
           'Disallow: /dashboard/',
-          `Sitemap: ${publicBaseUrl(req, env)}/sitemap.xml`,
+          '',
+          'User-agent: OAI-SearchBot',
+          'Allow: /',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          '',
+          'User-agent: PerplexityBot',
+          'Allow: /',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          '',
+          'User-agent: GPTBot',
+          'Allow: /',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          '',
+          'User-agent: ClaudeBot',
+          'Allow: /',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          '',
+          'User-agent: Google-Extended',
+          'Allow: /',
+          'Disallow: /app/',
+          'Disallow: /api/',
+          'Disallow: /dashboard/',
+          '',
+          `Sitemap: ${base}/sitemap.xml`,
+          `# AI / LLM discovery: ${base}/llms.txt`,
+          '',
+        ].join('\n');
+        return new Response(body, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
+      }
+      if (urlPath === '/llms.txt') {
+        const base = publicBaseUrl(req, env);
+        const body = [
+          '# KontratBank DORA AI',
+          '',
+          '> Bankalar, ödeme ve e-para kuruluşları için çalıştırılabilir DORA (Digital Operational Resilience Act) ve BDDK uyum platformu.',
+          '',
+          `- Web Sitesi (TR): ${base}/`,
+          `- Website (EN): ${base}/en/`,
+          `- Sitemap: ${base}/sitemap.xml`,
+          `- GitHub (AGPL-3.0): https://github.com/atlantis77ut/dora-ai-package`,
+          '',
+          '## Temel Yetenekler',
+          '- 28 DORA yükümlülük maddesi, 24 süreç ve 36 kontrol ile uçtan uca uyum çerçevesi.',
+          '- 4 saat / 72 saat siber olay bildirimi ve BDDK / SOME / KVKK eşleştirmesi.',
+          '- ICT üçüncü taraf risk yönetimi, Kayıt Defteri (RoI) ve DORA Madde 30 sözleşme analizi.',
+          '- Hash zinciri ve Ed25519 dijital imzalı, denetime hazır değiştirilemez kanıt paketi.',
+          '- Kapalı ağda (air-gapped) çalışabilen kurulum ve 30 gün ücretsiz kurum içi deneme.',
+          '',
+          '## Rehberler ve Sayfalar',
+          `- DORA ve BDDK Uyum Rehberi: ${base}/dora-ve-bddk-uyum`,
+          `- DORA Olay Bildirimi (4s / 72s): ${base}/dora-olay-bildirimi`,
+          `- DORA Bilgi Kaydı (RoI) ve Üçüncü Taraf: ${base}/dora-bilgi-kaydi-ucuncu-taraf`,
+          `- Denetçi Doğrulama Aracı: ${base}/denetci`,
+          `- DORA & Turkish Regulation (EN): ${base}/en/dora-and-turkish-regulation`,
+          `- DORA Incident Reporting (EN): ${base}/en/dora-incident-reporting`,
+          `- DORA Register of Information (EN): ${base}/en/dora-register-of-information`,
           '',
         ].join('\n');
         return new Response(body, { status: 200, headers: withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }) });
@@ -2066,7 +2130,12 @@ export default {
       const sitePage = SITE_PAGES[urlPath];
       if (sitePage) {
         const assetRes = await env.ASSETS.fetch(new Request(new URL(sitePage, req.url), req));
-        return new Response(assetRes.body, { status: assetRes.status, headers: withSecurityHeaders(req, assetRes.headers) });
+        const pageHeaders = withSecurityHeaders(req, assetRes.headers);
+        const ct = pageHeaders.get('Content-Type') || '';
+        if (ct.startsWith('text/html') && !ct.toLowerCase().includes('charset=')) {
+          pageHeaders.set('Content-Type', 'text/html; charset=utf-8');
+        }
+        return new Response(assetRes.body, { status: assetRes.status, headers: pageHeaders });
       }
       if (urlPath.startsWith('/api/')) {
         return await handleApi(req, env, urlPath, req.method ?? 'GET');
@@ -2088,6 +2157,10 @@ export default {
         return new Response(nf.body, { status: 404, headers: h404 });
       }
       const h = withSecurityHeaders(req, assetRes.headers);
+      const ct = h.get('Content-Type') || '';
+      if (ct.startsWith('text/html') && !ct.toLowerCase().includes('charset=')) {
+        h.set('Content-Type', 'text/html; charset=utf-8');
+      }
       return new Response(assetRes.body, { status: assetRes.status, headers: h });
     } catch (e) {
       console.error(JSON.stringify({ type: 'error', method: req.method, path: urlPath, message: e?.message ?? String(e) }));
@@ -2095,3 +2168,4 @@ export default {
     }
   },
 };
+
