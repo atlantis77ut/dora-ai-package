@@ -205,7 +205,7 @@ function renderGuide(page, lang) {
         description: c.desc,
         inLanguage: lang,
         image: IMG[lang].url,
-        datePublished: UPDATED,
+        datePublished: page.published ?? UPDATED,
         dateModified: UPDATED,
         mainEntityOfPage: url,
         author: { '@type': 'Organization', name: 'KontratBank / ustauretim', url: ORIGIN + '/' },
